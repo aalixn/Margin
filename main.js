@@ -434,8 +434,8 @@ function registerIpc() {
         question: String(question || '').slice(0, 2000), answer: plainAnswer(answer).slice(0, 12000),
         sections, existing: cards.existingCards(text).text, images: cards.slideImages(note, ctx.lectures[0].number),
       });
-      const { block, fixes } = cards.cleanBlock(out.cards, note);
-      return { note: paper.title.trim(), sections, section: sections.includes(out.section) ? out.section : null, cards: block, count: cards.countCards(block), fixes };
+      const drafts = out.map((c) => cards.normalizeCard(c, note, sections)).filter(Boolean);
+      return { note: paper.title.trim(), sections, cards: drafts, images: slideThumbs(note, ctx.lectures[0].number) };
     } catch (err) {
       const msg = ai.friendlyError(err, opts.provider);
       throw cleanError(msg || 'Stopped.');
@@ -444,21 +444,46 @@ function registerIpc() {
     }
   });
 
-  ipcMain.handle('cards:add', async (_e, { contextId, section, cards: block }) => {
+  // Small previews of this lecture's slide pictures, for the card editor
+  const slideThumbs = (note, n) => {
+    const out = {};
+    for (const name of cards.slideImages(note, n)) {
+      try {
+        const img = nativeImage.createFromPath(path.join(note.dir, 'slides', name));
+        if (!img.isEmpty()) out[name] = img.resize({ width: 220 }).toDataURL();
+      } catch { /* skip */ }
+    }
+    return out;
+  };
+
+  // items: [{ section, block }] — one request per item; waits for the add-on to apply them
+  ipcMain.handle('cards:add', async (_e, { contextId, items }) => {
     const found = cardPaperFor(contextId);
     if (!found) throw new Error('No Anki Papers paper found for this lecture.');
     const { paper, note } = found;
-    const { block: clean } = cards.cleanBlock(block, note);
-    const added = cards.countCards(clean);
-    if (!added) throw new Error('There are no cards to add.');
     const sections = cards.headings(paper.content || '').map((h) => h.text);
-    const id = require('crypto').randomUUID();
-    cards.queueCards(bridgeDir, { id, paper_id: paper.id, paper_title: paper.title, section: section || null, block: clean, base_dir: note?.dir || '', created: Date.now() });
-    const r = await cards.waitForResult(bridgeDir, id);
-    const where = section && sections.includes(section) ? section : cards.NEW_SECTION;
-    if (!r) return { added, note: paper.title.trim(), section: where, queued: true };
-    if (!r.ok) throw new Error(`Anki Papers couldn’t add the cards: ${r.error || 'unknown error'}`);
-    return { added, note: paper.title.trim(), section: where };
+    const queued = [];
+    const stamp = Date.now();
+    for (const [i, it] of (Array.isArray(items) ? items : []).entries()) {
+      const { block } = cards.cleanBlock(it.block, note);
+      const added = cards.countCards(block);
+      if (!added) { queued.push({ error: 'This card is empty.' }); continue; }
+      // the add-on applies requests in file-name order, so keep the order they're shown in
+      const id = `${stamp}-${String(i).padStart(3, '0')}-${require('crypto').randomUUID().slice(0, 8)}`;
+      const section = it.section && sections.includes(it.section) ? it.section : null;
+      cards.queueCards(bridgeDir, { id, paper_id: paper.id, paper_title: paper.title, section, block, base_dir: note?.dir || '', created: Date.now() });
+      queued.push({ id, added, section: section || cards.NEW_SECTION });
+    }
+    const results = [];
+    const deadline = Date.now() + 10000;
+    for (const q of queued) {
+      if (!q.id) { results.push({ ok: false, error: q.error }); continue; }
+      const r = await cards.waitForResult(bridgeDir, q.id, Math.max(500, deadline - Date.now()));
+      if (!r) results.push({ ok: true, queued: true, added: q.added, section: q.section });
+      else if (!r.ok) results.push({ ok: false, error: `Anki Papers couldn’t add it: ${r.error || 'unknown error'}` });
+      else results.push({ ok: true, added: q.added, section: q.section });
+    }
+    return { note: paper.title.trim(), results };
   });
 
   ipcMain.handle('quick:context', async () => {

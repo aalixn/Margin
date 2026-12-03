@@ -1,5 +1,6 @@
 import { StreamRenderer, toPlain, toHtml } from './render.js';
 import { SlideDeck } from './slides.js';
+import { openCardsPanel as openCards } from './cards-editor.js';
 
 const api = window.margin;
 const $ = (s) => document.querySelector(s);
@@ -638,75 +639,12 @@ function addTurnActions(turn, text, question, model, index, tokens) {
   turn.el.appendChild(bar);
 }
 
-// ---------------------------------------------------------------------------
-// AnkiPapers cards from an answer (personal edition)
-// ---------------------------------------------------------------------------
+// AnkiPapers cards from an answer (personal edition) — see cards-editor.js
 function openCardsPanel(turn, question, answer) {
-  if (turn.el.querySelector('.cards-panel')) return;
-  const contextId = state.ctxId;
-  const panel = document.createElement('div');
-  panel.className = 'cards-panel';
-  panel.innerHTML = `
-    <div class="cp-head"><span class="cp-title">Cards for <b></b></span><span class="cp-status"><span class="thinking"><i></i><i></i><i></i></span> Writing cards…</span></div>
-    <textarea class="cp-text" spellcheck="false" hidden></textarea>
-    <div class="cp-row" hidden><label>Section <select class="cp-section"></select></label><span class="cp-count"></span><span class="sep"></span>
-      <button class="cp-cancel">Cancel</button><button class="cp-add primary">Add to note</button></div>`;
-  panel.querySelector('.cp-title b').textContent = state.cardNote?.name || 'this lecture';
-  turn.el.appendChild(panel);
-  requestAnimationFrame(() => panel.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
-  const ta = panel.querySelector('.cp-text');
-  const status = panel.querySelector('.cp-status');
-  const count = () => ta.value.split('\n').filter((l) => /(>>|<>|\{\{)/.test(l) && !/^\s*&&/.test(l)).length;
-  const showCount = () => { const n = count(); panel.querySelector('.cp-count').textContent = n === 1 ? '1 card' : `${n} cards`; panel.querySelector('.cp-add').disabled = !n; };
-  const grow = () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight + 2, 360) + 'px'; };
-  ta.addEventListener('input', () => { showCount(); grow(); });
-  ta.addEventListener('keydown', (e) => {
-    if (e.key === 'Tab') { e.preventDefault(); const p = ta.selectionStart; ta.setRangeText('    ', p, ta.selectionEnd, 'end'); showCount(); }
-    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); panel.querySelector('.cp-add').click(); }
-    if (e.key === 'Escape') panel.querySelector('.cp-cancel').click();
+  openCards(turn, {
+    api, contextId: state.ctxId, question, answer, noteName: state.cardNote?.name, cleanErr,
+    onAdded: (n) => { if (state.cardNote) state.cardNote.count = (state.cardNote.count || 0) + n; },
   });
-  const requestId = crypto.randomUUID();
-  let done = false;
-  panel.querySelector('.cp-cancel').onclick = () => { if (!done) api.stop(requestId); done = true; panel.remove(); };
-  api.suggestCards({ requestId, contextId, question, answer }).then((r) => {
-    if (done) return;
-    if (!r.count) { status.textContent = 'Nothing new to add: those facts are already in your cards.'; panel.querySelector('.cp-row').hidden = false; panel.querySelector('.cp-add').hidden = true; panel.querySelector('label').hidden = true; return; }
-    status.textContent = 'Edit them if you like, then add them to the note.';
-    const sel = panel.querySelector('.cp-section');
-    for (const name of r.sections) sel.add(new Option(name, name));
-    sel.add(new Option('New section: “Added from Margin”', ''));
-    sel.value = r.section || '';
-    ta.value = r.cards;
-    ta.hidden = false;
-    panel.querySelector('.cp-row').hidden = false;
-    showCount(); grow(); ta.focus();
-  }).catch((e) => {
-    if (done) return;
-    status.textContent = cleanErr(e);
-    status.classList.add('error-text');
-    panel.querySelector('.cp-row').hidden = false;
-    panel.querySelector('.cp-add').hidden = true;
-    panel.querySelector('label').hidden = true;
-  });
-  panel.querySelector('.cp-add').onclick = async () => {
-    const btn = panel.querySelector('.cp-add');
-    btn.disabled = true;
-    try {
-      const r = await api.addCards({ contextId, section: panel.querySelector('.cp-section').value, cards: ta.value });
-      done = true;
-      state.cardNote = { ...state.cardNote, count: (state.cardNote?.count || 0) + r.added };
-      panel.classList.add('added');
-      const n = r.added === 1 ? '1 card' : `${r.added} cards`;
-      panel.innerHTML = '<span class="cp-done"></span>';
-      panel.querySelector('.cp-done').textContent = r.queued
-        ? `Queued ${n} for “${r.note}”. They'll be added next time Anki is open.`
-        : `✓ Added ${n} to “${r.note}” · ${r.section}. Press Ctrl+G in Anki Papers to make them.`;
-    } catch (e) {
-      btn.disabled = false;
-      status.textContent = cleanErr(e);
-      status.classList.add('error-text');
-    }
-  };
 }
 
 function markHasChat(id) {
