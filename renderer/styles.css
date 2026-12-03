@@ -529,3 +529,65 @@ body[data-size="l"] { --answer-size: 18.5px; }
 .cp-done { color: var(--accent); font-size: 12.5px; }
 .cp-foot { display: flex; align-items: center; gap: 8px; border-top: 1px solid var(--line); padding-top: 10px; }
 .cp-count { font-size: 12px; color: var(--text-faint); }
+
+/* ---------- Chats per lecture ---------- */
+.chats-btn { max-width: 240px; }
+.chats-btn #chats-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.chats-btn .caret { font-size: 9px; opacity: .6; margin-left: 1px; }
+.menu.chats-menu { position: fixed; min-width: 300px; max-width: 380px; max-height: 60vh; overflow-y: auto; }
+.chats-menu .chat-new { display: flex; justify-content: space-between; color: var(--accent); font-weight: 600; margin-bottom: 4px; }
+.kbd { font-size: 11px; color: var(--text-faint); font-weight: 500; letter-spacing: .02em; float: right; margin-left: 12px; }
+.chats-menu .chat-new .kbd { float: none; }
+.chats-menu .chat-empty { padding: 8px 10px; font-size: 12.5px; color: var(--text-faint); }
+.chats-menu .chat-row { display: flex; align-items: center; border-radius: 6px; }
+.chats-menu .chat-row:hover { background: rgba(var(--fg-rgb),0.06); }
+.chats-menu .chat-row.current { background: var(--accent-soft); }
+.chats-menu .chat-open { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.chats-menu .chat-open:hover { background: none; }
+.chats-menu .chat-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.chats-menu .chat-time { font-size: 11px; color: var(--text-faint); }
+.chats-menu .chat-del { width: auto; padding: 4px 9px; color: var(--text-faint); font-size: 15px; visibility: hidden; }
+.chats-menu .chat-row:hover .chat-del { visibility: visible; }
+.chats-menu .chat-del:hover { color: var(--error); background: none; }
+
+/* ---------- Show me where ---------- */
+.lecture-ctx .turn .a .src.lec { cursor: pointer; border-radius: 3px; transition: background .15s; }
+.lecture-ctx .turn .a .src.lec:hover { background: rgba(var(--fg-rgb),0.06); }
+.viewer-where { display: inline-flex; align-items: center; gap: 5px; margin-left: 6px; }
+.viewer-where:empty { display: none; }
+.viewer-where .vw-label { font-size: 12px; color: var(--text-faint); margin-right: 2px; }
+.viewer-where .vw-chip { font: inherit; font-size: 12px; min-width: 26px; padding: 3px 7px; border-radius: 6px; border: 1px solid var(--line-strong); background: none; color: var(--text-dim); cursor: pointer; }
+.viewer-where .vw-chip.on { background: var(--accent-soft); border-color: var(--accent); color: var(--text); font-weight: 600; }
+.turn.flash { animation: turnflash 1.6s ease; border-radius: 10px; }
+@keyframes turnflash { 0%, 30% { background: var(--accent-soft); } 100% { background: transparent; } }
+
+/* ---------- Highlight to ask ---------- */
+.sel-pop { position: fixed; z-index: 60; display: flex; gap: 2px; padding: 4px; border-radius: 10px; background: var(--bg-soft); border: 1px solid var(--line-strong); box-shadow: 0 10px 30px var(--shadow); animation: fade .12s ease; }
+.sel-pop button { font: inherit; font-size: 12.5px; border: 0; background: none; color: var(--text-dim); padding: 5px 10px; border-radius: 7px; cursor: pointer; white-space: nowrap; }
+.sel-pop button:hover { background: var(--accent-soft); color: var(--text); }
+.sel-pop button[data-act="ask"] { color: var(--accent); font-weight: 600; }
+.sel-pop button[hidden] { display: none; }
+.q-body { min-width: 0; }
+.q-quote { font-size: 12.5px; color: var(--text-faint); border-left: 2px solid var(--accent); padding: 2px 0 2px 9px; margin-bottom: 6px; white-space: normal; font-style: italic; }
+.quote-chip { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; padding: 7px 8px 7px 12px; border-radius: 10px; border: 1px solid var(--line); border-left: 3px solid var(--accent); background: rgba(var(--fg-rgb),0.03); font-size: 12.5px; }
+.quote-chip.hidden { display: none; }
+.quote-chip .qc-label { color: var(--accent); font-weight: 600; flex-shrink: 0; }
+.quote-chip .qc-text { flex: 1; color: var(--text-dim); font-style: italic; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.quote-chip .qc-x { border: 0; background: none; color: var(--text-faint); font-size: 16px; cursor: pointer; padding: 0 4px; }
+
+/* ---------- Search ---------- */
+#search { place-items: start center; padding-top: 12vh; }
+.search-box { width: min(680px, 90vw); background: var(--bg-elev); border: 1px solid var(--line-strong); border-radius: 14px; box-shadow: 0 30px 80px var(--shadow); overflow: hidden; display: flex; flex-direction: column; max-height: 70vh; }
+.search-field { display: flex; align-items: center; gap: 10px; padding: 0 16px; border-bottom: 1px solid var(--line); color: var(--text-faint); }
+#search-input { flex: 1; border: 0; outline: none; background: none; color: var(--text); font: inherit; font-size: 16px; padding: 15px 0; }
+.search-results { overflow-y: auto; padding: 6px; }
+.search-results:empty { display: none; }
+.search-section { font-size: 10.5px; text-transform: uppercase; letter-spacing: .08em; color: var(--text-faint); padding: 10px 10px 4px; }
+.search-item { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 8px 10px; border-radius: 8px; cursor: pointer; font: inherit; color: var(--text); }
+.search-item.sel { background: var(--accent-soft); }
+.search-item .si-top { font-size: 13px; font-weight: 600; display: flex; gap: 10px; align-items: baseline; }
+.search-item .si-meta { margin-left: auto; font-size: 11px; font-weight: 500; color: var(--text-faint); white-space: nowrap; }
+.search-item .si-snip { font-size: 12.5px; color: var(--text-dim); margin-top: 2px; line-height: 1.45; }
+.search-item mark { background: var(--accent-soft); color: var(--text); border-radius: 3px; padding: 0 1px; }
+.search-empty { padding: 18px; text-align: center; color: var(--text-faint); font-size: 13px; }
+.search-hint { font-size: 11px; color: var(--text-faint); padding: 8px 16px; border-top: 1px solid var(--line); }

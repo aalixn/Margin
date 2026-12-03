@@ -31,6 +31,7 @@
         <h1 id="lecture-title"></h1>
       </div>
       <div class="top-actions no-drag">
+        <button id="chats-btn" class="quiz-btn chats-btn hidden" title="This lecture's chats (⌘N for a new chat)"><svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M3.5 4.5h13v8.5h-7l-3.5 3v-3H3.5z"/></svg><span id="chats-label">Chats</span><span class="caret">▾</span></button>
         <button id="deep-pill" class="deep-pill hidden"></button>
         <button id="slides-btn" class="quiz-btn hidden" title="Show the slides (⌥← ⌥→ to move between them)"><svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="3.5" width="15" height="10" rx="1.5"/><path d="M7 17h6M10 13.5V17"/></svg>Slides</button>
         <button id="quiz-btn" class="quiz-btn" title="Quiz me on this" disabled>
@@ -51,7 +52,9 @@
         </button>
         <div id="more-menu" class="menu hidden">
           <button data-action="reveal">Show slides in Finder</button>
-          <button data-action="clear" class="danger">Clear this conversation</button>
+          <button data-action="new">New chat <span class="kbd">⌘N</span></button>
+          <button data-action="search">Search chats and slides <span class="kbd">⌘⇧F</span></button>
+          <button data-action="clear" class="danger">Delete this chat</button>
         </div>
       </div>
     </header>
@@ -68,6 +71,7 @@
 
     <footer id="composer-wrap">
       <div id="notice" class="notice hidden"></div>
+      <div id="quote-chip" class="quote-chip hidden"><span class="qc-label">About</span><span class="qc-text"></span><button type="button" class="qc-x" title="Remove">×</button></div>
       <div id="attachments" class="attachments hidden"></div>
       <form id="composer">
         <textarea id="question" rows="1" placeholder="Ask about this lecture…" spellcheck="true" disabled></textarea>
@@ -80,7 +84,7 @@
           <svg viewBox="0 0 20 20" width="14" height="14"><rect x="5" y="5" width="10" height="10" rx="2" fill="currentColor"/></svg>
         </button>
       </form>
-      <div class="hint">Enter to ask · Shift+Enter for a new line · ⌘K to focus · paste or drop images to ask about them</div>
+      <div class="hint">Enter to ask · Shift+Enter for a new line · ⌘N new chat · ⌘⇧F search · select text in an answer to ask about it</div>
     </footer>
     </div>
     <aside id="slides-panel" class="hidden">
@@ -100,11 +104,22 @@
   <div id="slide-viewer" class="overlay hidden">
     <div class="viewer-box">
       <canvas id="viewer-canvas"></canvas>
-      <div class="viewer-bar"><button id="viewer-prev" class="btn">←</button><span id="viewer-label"></span><button id="viewer-next" class="btn">→</button><button id="viewer-ask" class="btn primary">Ask about this slide</button></div>
+      <div class="viewer-bar"><button id="viewer-prev" class="btn">←</button><span id="viewer-label"></span><button id="viewer-next" class="btn">→</button><span id="viewer-where" class="viewer-where"></span><button id="viewer-ask" class="btn primary">Ask about this slide</button></div>
     </div>
   </div>
 
   <div id="ctx-menu" class="menu ctx hidden"></div>
+  <div id="chats-menu" class="menu chats-menu hidden"></div>
+  <div id="sel-pop" class="sel-pop hidden">
+    <button data-act="ask">Ask about this</button><button data-act="simpler">Explain simpler</button><button data-act="cards">Make cards</button>
+  </div>
+  <div id="search" class="overlay hidden">
+    <div class="search-box">
+      <div class="search-field"><svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m13 13 4 4"/></svg><input id="search-input" type="text" placeholder="Search every chat and slide…" spellcheck="false" autocomplete="off"></div>
+      <div id="search-results" class="search-results"></div>
+      <div class="search-hint">↑ ↓ to move · Enter to open · Esc to close</div>
+    </div>
+  </div>
   <div id="toasts"></div>
 
   <div id="settings" class="overlay hidden">

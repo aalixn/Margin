@@ -9,6 +9,7 @@ const { scanLibrary } = require('./lib/library');
 const { extractSlides, slidesAsPromptText, deepSourceFile, readDeep, writeDeep } = require('./lib/slides');
 const ai = require('./lib/ai');
 const cards = require('./lib/cards');
+const where = require('./lib/where');
 
 let win;
 let quickWin = null;
@@ -171,7 +172,8 @@ async function describeContext(ctx) {
     } catch { /* unreadable PDF: still list it */ }
     lectures.push({ id: l.id, number: l.number, title: l.title, annotated: !!l.annotatedPath, slideCount, lowText, deep: deepStatus(l) });
   }
-  return { id: ctx.id, kind: ctx.kind, course: ctx.course.name, lectures, history: store.readHistory(ctx.id) };
+  const chatId = store.currentChat(ctx.id);
+  return { id: ctx.id, kind: ctx.kind, course: ctx.course.name, lectures, history: store.readHistory(ctx.id, chatId), chatId, chats: store.listChats(ctx.id) };
 }
 
 // ---------------------------------------------------------------------------
@@ -279,8 +281,8 @@ function registerIpc() {
     const lib = scanLibrary(store.readSettings().universityPath);
     for (const c of lib.courses) {
       c.scopeId = SCOPE_PREFIX + c.path;
-      c.scopeHasChat = fs.existsSync(store.historyFile(c.scopeId));
-      for (const l of [...c.lectures, ...c.other]) l.hasChat = fs.existsSync(store.historyFile(l.id));
+      c.scopeHasChat = store.hasChat(c.scopeId);
+      for (const l of [...c.lectures, ...c.other]) l.hasChat = store.hasChat(l.id);
     }
     setImmediate(checkForNewLectures); // fallback for when folder watching misses something
     return lib;
@@ -294,6 +296,95 @@ function registerIpc() {
   });
 
   ipcMain.handle('context:clear', (_e, id) => { store.clearHistory(id); return true; });
+
+  // "Show me where": match answer text to slides (on this Mac, no Claude call)
+  const whereIndexes = new Map();
+  const whereIndexFor = async (contextId) => {
+    const ctx = findContext(contextId);
+    if (!ctx || ctx.kind !== 'lecture') return null;
+    const l = ctx.lectures[0];
+    let st;
+    try { st = fs.statSync(l.slidesPath); } catch { return null; }
+    const deep = readDeep(l, store.deepDir);
+    const key = `${l.id}|${st.mtimeMs}|${deep ? deep.length : 0}`;
+    if (whereIndexes.get(l.id)?.key === key) return whereIndexes.get(l.id).index;
+    const slides = await extractSlides(l.slidesPath, store.cacheDir);
+    let pages = slides.pages.slice();
+    if (deep) pages = where.splitDeep(deep, slides.totalPages).map((d, i) => `${d}\n${pages[i] || ''}`);
+    const index = where.buildIndex(pages);
+    whereIndexes.set(l.id, { key, index });
+    return index;
+  };
+  ipcMain.handle('where:answer', async (_e, { contextId, text }) => {
+    const index = await whereIndexFor(contextId).catch(() => null);
+    return index ? where.slidesForAnswer(index, String(text || '')) : [];
+  });
+  ipcMain.handle('where:text', async (_e, { contextId, text }) => {
+    const index = await whereIndexFor(contextId).catch(() => null);
+    return index ? where.slideForText(index, String(text || '')) : null;
+  });
+
+  // Search across every chat and every slide (⌘⇧F)
+  ipcMain.handle('search', async (_e, query) => {
+    const terms = String(query || '').toLowerCase().split(/\s+/).filter((t) => t.length >= 2).slice(0, 8);
+    if (!terms.length) return { chats: [], slides: [] };
+    const has = (text) => { const low = text.toLowerCase(); return terms.every((t) => low.includes(t)); };
+    const snippet = (text) => {
+      const flat = text.replace(/\s+/g, ' ').trim();
+      const at = Math.max(0, flat.toLowerCase().indexOf(terms[0]));
+      const start = Math.max(0, at - 70);
+      return (start ? '…' : '') + flat.slice(start, start + 190) + (start + 190 < flat.length ? '…' : '');
+    };
+    const plain = (t) => String(t || '').replace(/<\/?(lec|add)>/g, '').replace(/[*_#>`|]/g, '');
+    const lib = scanLibrary(store.readSettings().universityPath);
+    const chats = [];
+    const slideHits = [];
+    for (const course of lib.courses) {
+      const places = [
+        { id: SCOPE_PREFIX + course.path, title: 'Exam scope', number: null, lecture: null },
+        ...[...course.lectures, ...course.other].map((l) => ({ id: l.id, title: l.title, number: l.number, lecture: l })),
+      ];
+      for (const p of places) {
+        for (const chat of store.listChats(p.id)) {
+          if (chats.length >= 60) break;
+          store.readHistory(p.id, chat.id).forEach((m, i) => {
+            const text = plain(m.quote ? `${m.quote} ${m.content}` : m.content);
+            if (chats.length < 60 && has(text)) chats.push({ contextId: p.id, chatId: chat.id, chatTitle: chat.title, index: i, role: m.role, ts: m.ts, course: course.name, number: p.number, title: p.title, snippet: snippet(text) });
+          });
+        }
+        if (p.lecture && slideHits.length < 60) {
+          try {
+            const s = await extractSlides(p.lecture.slidesPath, store.cacheDir);
+            s.pages.forEach((page, i) => {
+              if (slideHits.length < 60 && page && has(page)) slideHits.push({ contextId: p.id, n: i + 1, course: course.name, number: p.number, title: p.title, snippet: snippet(page) });
+            });
+          } catch { /* unreadable PDF */ }
+        }
+      }
+    }
+    chats.sort((a, b) => (b.ts || 0) - (a.ts || 0));
+    return { chats, slides: slideHits };
+  });
+
+  // Several chats per lecture
+  ipcMain.handle('chats:new', async (_e, id) => {
+    const ctx = findContext(id);
+    if (!ctx) throw new Error('Lecture not found.');
+    store.newChat(id);
+    return describeContext(ctx);
+  });
+  ipcMain.handle('chats:open', async (_e, { id, chatId }) => {
+    const ctx = findContext(id);
+    if (!ctx) throw new Error('Lecture not found.');
+    store.openChat(id, chatId);
+    return describeContext(ctx);
+  });
+  ipcMain.handle('chats:delete', async (_e, { id, chatId }) => {
+    const ctx = findContext(id);
+    if (!ctx) throw new Error('Lecture not found.');
+    store.deleteChat(id, chatId);
+    return describeContext(ctx);
+  });
 
   ipcMain.handle('lecture:reveal', (_e, id) => {
     const ctx = findContext(id);
@@ -309,10 +400,12 @@ function registerIpc() {
     return true;
   });
 
-  ipcMain.handle('ask', async (event, { requestId, contextId, question, kind, model: modelOverride, replaceIndex, images }) => {
+  ipcMain.handle('ask', async (event, { requestId, contextId, question, kind, model: modelOverride, replaceIndex, images, depth, quote }) => {
     const ctx = findContext(contextId);
     if (!ctx) throw new Error('Lecture not found.');
     let display = question;
+    quote = typeof quote === 'string' ? quote.replace(/\s+/g, ' ').trim().slice(0, 1500) : '';
+    if (quote) question = `About this part of your earlier answer: "${quote}"\n\n${question}`;
     if (kind === 'plan') {
       const plan = buildPlanQuestion(ctx);
       if (!plan) throw new Error('Set an exam date for this course first.');
@@ -323,7 +416,8 @@ function registerIpc() {
     if (modelOverride && ai.MODELS[modelOverride]) opts.model = modelOverride;
     images = (Array.isArray(images) ? images : []).filter((i) => i && /^image\/(jpeg|png|gif|webp)$/.test(i.mediaType) && typeof i.data === 'string' && i.data.length < 7_000_000).slice(0, 4);
     const slideN = kind !== 'plan' && ctx.kind === 'lecture' && currentSlide?.contextId === contextId ? currentSlide.n : null;
-    const fullHistory = store.readHistory(contextId);
+    const chatId = store.currentChat(contextId); // answers land in the chat they were asked in
+    const fullHistory = store.readHistory(contextId, chatId);
     // "More detail" re-answers an earlier question with a stronger model, replacing that answer
     const replacing = Number.isInteger(replaceIndex) && fullHistory[replaceIndex]?.role === 'assistant' && fullHistory[replaceIndex - 1]?.role === 'user';
     const history = replacing ? fullHistory.slice(0, replaceIndex - 1) : fullHistory;
@@ -342,6 +436,7 @@ function registerIpc() {
         history,
         question,
         images,
+        depth: kind === 'plan' || depth === 'full' ? 'full' : 'brief',
         slideNote: slideN ? `[I'm looking at slide ${slideN} of this lecture right now (its content is under "--- Slide ${slideN} ---"). "This slide", "this" or "here" means that slide. Don't mention the slide number in your answer.]` : null,
         signal: controller.signal,
         onModel: (mdl) => { usedModel = mdl; send('ask:model', { model: mdl }); },
@@ -359,16 +454,17 @@ function registerIpc() {
         const now = Date.now();
         const entry = { role: 'assistant', content: answer, ts: now, model: usedModel, ...(usedTokens ? { tokens: usedTokens } : {}) };
         if (replacing) {
-          const latest = store.readHistory(contextId);
+          const latest = store.readHistory(contextId, chatId);
           latest[replaceIndex] = entry;
-          store.writeHistory(contextId, latest);
+          store.writeHistory(contextId, latest, chatId);
         } else {
           const userEntry = { role: 'user', content: display, ts: now };
           if (images.length) userEntry.images = images.map((i) => i.thumb).filter(Boolean);
           if (slideN) userEntry.slide = slideN;
-          store.writeHistory(contextId, [...history, userEntry, entry]);
+          if (quote) userEntry.quote = quote;
+          store.writeHistory(contextId, [...history, userEntry, entry], chatId);
         }
-        sendAll('history:changed', { contextId, from: event.sender.id });
+        sendAll('history:changed', { contextId, chatId, from: event.sender.id });
       }
     }
     return true;
@@ -384,13 +480,14 @@ function registerIpc() {
     running.set(requestId, controller);
     try {
       const system = await systemFor(ctx);
-      const history = store.readHistory(contextId);
+      const chatId = store.currentChat(contextId);
+      const history = store.readHistory(contextId, chatId);
       const focus = focusText || (ctx.kind === 'scope' ? 'all of the lectures in scope, spread across them' : 'this lecture');
       const quiz = await ai.quiz({ ...opts, system, history, count, focus, signal: controller.signal });
       const now = Date.now();
       const entry = { role: 'assistant', kind: 'quiz', quiz, answers: [], content: quizSummary(quiz, []), ts: now };
       const label = focusText ? `Quiz me on this (${count} questions)` : `Quiz me (${count} questions)`;
-      store.writeHistory(contextId, [...history, { role: 'user', kind: 'quiz-request', content: label, ts: now }, entry]);
+      store.writeHistory(contextId, [...history, { role: 'user', kind: 'quiz-request', content: label, ts: now }, entry], chatId);
       return { quiz, index: history.length + 1 };
     } catch (err) {
       const msg = ai.friendlyError(err, opts.provider);
@@ -735,14 +832,14 @@ function buildPlanQuestion(ctx) {
   const today = new Date().toLocaleDateString('en-CA', { weekday: 'long', month: 'long', day: 'numeric' });
 
   const lines = ctx.lectures.map((l) => {
-    const h = store.readHistory(l.id);
+    const h = store.readAllHistory(l.id);
     const asked = h.filter((m) => m.role === 'user' && !m.kind).length;
     const quizzes = quizStats(h);
     const quizText = quizzes.length ? quizzes.map((q) => `${q.right}/${q.answered}${q.when ? ' on ' + q.when : ''}`).join(', ') : 'none yet';
     const missed = quizzes.flatMap((q) => q.missed).slice(-4);
     return `- ${l.number != null ? l.number + '. ' : ''}${l.title}: ${readDeep(l, store.deepDir) ? 'fully read' : 'text only'}; questions I've asked: ${asked}; quiz scores: ${quizText}${missed.length ? `; recently missed: ${missed.map((x) => `"${x}"`).join(' ')}` : ''}`;
   });
-  const scopeQuizzes = quizStats(store.readHistory(ctx.id));
+  const scopeQuizzes = quizStats(store.readAllHistory(ctx.id));
   const scopeMissed = scopeQuizzes.flatMap((q) => q.missed).slice(-6);
 
   const question = `Today is ${today}. My ${name} is on ${examDate}, ${days === 0 ? 'which is today' : days === 1 ? 'which is tomorrow' : `${days} days from now`}.

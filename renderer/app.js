@@ -243,7 +243,10 @@ async function openContext(id) {
   const cur = await api.getSlide();
   state.slide = cur && cur.contextId === id ? cur.n : null;
   state.cardNote = await api.cardNote(id).catch(() => null);
+  clearQuote();
+  $('#thread').classList.toggle('lecture-ctx', data.kind === 'lecture');
   renderThread();
+  renderChatsBtn();
   renderDeepUI();
   setupSlides();
   renderAttachments();
@@ -528,8 +531,10 @@ function renderThread() {
   let turn = null;
   state.history.forEach((m, i) => {
     if (m.role === 'user') {
-      turn = addTurn(m.content, m.kind === 'quiz-request', { images: m.images, slide: m.slide });
+      turn = addTurn(m.content, m.kind === 'quiz-request', { images: m.images, slide: m.slide, quote: m.quote });
+      turn.el.dataset.msg = i;
     } else if (turn) {
+      turn.el.dataset.amsg = i;
       if (m.kind === 'quiz') renderQuiz(turn.answer, m, i);
       else {
         new StreamRenderer(turn.answer).setFull(m.content);
@@ -548,9 +553,19 @@ function addTurn(question, isQuiz = false, extras = {}) {
   }
   const turn = document.createElement('div');
   turn.className = 'turn';
+  turn.dataset.question = question;
   const q = document.createElement('div');
   q.className = 'q' + (isQuiz ? ' q-quiz' : '');
-  q.textContent = question;
+  const qBody = document.createElement('div');
+  qBody.className = 'q-body';
+  if (extras.quote) {
+    const bq = document.createElement('div');
+    bq.className = 'q-quote';
+    bq.textContent = extras.quote;
+    qBody.appendChild(bq);
+  }
+  qBody.appendChild(document.createTextNode(question));
+  q.appendChild(qBody);
   if (extras.slide) {
     const s = document.createElement('span');
     s.className = 'q-slide';
@@ -602,7 +617,7 @@ function addTurnActions(turn, text, question, model, index, tokens) {
     const b = document.createElement('button');
     b.className = 'follow';
     b.textContent = label;
-    b.onclick = () => askQuestion(prompt);
+    b.onclick = () => askQuestion(prompt, undefined, { depth: label === 'Go deeper' ? 'full' : undefined });
     bar.appendChild(b);
   }
   const qz = document.createElement('button');
@@ -610,6 +625,14 @@ function addTurnActions(turn, text, question, model, index, tokens) {
   qz.textContent = 'Quiz me on this';
   qz.onclick = () => startQuiz({ count: 3, focus: `only what you explained in your answer to my question "${(question || '').slice(0, 300)}"` });
   bar.appendChild(qz);
+  if (state.ctx?.kind === 'lecture') {
+    const wb = document.createElement('button');
+    wb.className = 'follow where-btn';
+    wb.textContent = 'Show me where';
+    wb.title = 'Open the slides this answer came from. You can also click any plain (lecture) sentence.';
+    wb.onclick = () => showWhere(text);
+    bar.appendChild(wb);
+  }
   if (state.cardNote && !isScope()) {
     const cb = document.createElement('button');
     cb.className = 'follow follow-cards';
@@ -656,7 +679,7 @@ function markHasChat(id) {
 }
 
 // replace: { turn, index } re-answers an earlier question in place (used by "More detail")
-async function askQuestion(question, kind, { model, replace } = {}) {
+async function askQuestion(question, kind, { model, replace, depth, quote } = {}) {
   question = question.trim();
   if (!question || !state.ctxId || state.activeRequest) return;
   hideNotice();
@@ -665,7 +688,7 @@ async function askQuestion(question, kind, { model, replace } = {}) {
   const images = replace ? [] : state.attachments.slice();
   const slideAtAsk = state.slide;
   if (!replace) { state.attachments = []; renderAttachments(); }
-  const turn = replace ? replace.turn : addTurn(question, false, { images: images.map((i) => i.thumb), slide: slideAtAsk });
+  const turn = replace ? replace.turn : addTurn(question, false, { images: images.map((i) => i.thumb), slide: slideAtAsk, quote });
   if (replace) turn.el.querySelector('.turn-actions')?.remove();
   turn.answer.innerHTML = '<div class="thinking"><i></i><i></i><i></i></div>';
   // Bring the new question into view once; after that the answer grows below it and the
@@ -691,7 +714,8 @@ async function askQuestion(question, kind, { model, replace } = {}) {
         let index;
         if (state.ctxId === contextId) {
           if (replace) { state.history[replace.index] = { role: 'assistant', content: text, model }; index = replace.index; }
-          else { state.history.push({ role: 'user', content: question, images: images.map((i) => i.thumb), slide: slideAtAsk }, { role: 'assistant', content: text, model }); index = state.history.length - 1; }
+          else { state.history.push({ role: 'user', content: question, images: images.map((i) => i.thumb), slide: slideAtAsk, ...(quote ? { quote } : {}) }, { role: 'assistant', content: text, model }); index = state.history.length - 1; }
+          noteChatActivity(question);
         }
         addTurnActions(turn, text, question, model, index, tokens);
         markHasChat(contextId);
@@ -708,7 +732,7 @@ async function askQuestion(question, kind, { model, replace } = {}) {
   updateSendState();
 
   try {
-    await api.ask({ requestId, contextId, question, kind, model, replaceIndex: replace?.index, images: images.map(({ mediaType, data, thumb }) => ({ mediaType, data, thumb })) });
+    await api.ask({ requestId, contextId, question, kind, model, quote, depth: replace ? 'full' : depth, replaceIndex: replace?.index, images: images.map(({ mediaType, data, thumb }) => ({ mediaType, data, thumb })) });
   } catch (e) {
     state.activeRequest?.onError(cleanErr(e));
     finish(requestId);
@@ -907,6 +931,7 @@ api.onHistoryChanged(async ({ contextId }) => {
   markHasChat(contextId);
   if (contextId !== state.ctxId || state.activeRequest) return;
   const data = await api.openContext(contextId).catch(() => null);
+  if (data) { state.ctx.chats = data.chats; state.ctx.chatId = data.chatId; renderChatsBtn(); }
   if (data && data.history.length > state.history.length) {
     state.history = data.history;
     renderThread();
@@ -1093,8 +1118,22 @@ function moveSlide(delta) {
 }
 
 let viewerN = null;
-async function openSlideViewer(n) {
+let viewerGroup = null; // slides from "Show me where", shown as chips in the viewer
+async function openSlideViewer(n, group) {
   viewerN = n;
+  if (group !== undefined) viewerGroup = group && group.length > 1 ? group : null;
+  const chips = $('#viewer-where');
+  chips.innerHTML = '';
+  if (viewerGroup) {
+    chips.appendChild(Object.assign(document.createElement('span'), { className: 'vw-label', textContent: 'From slides' }));
+    for (const m of viewerGroup) {
+      const b = document.createElement('button');
+      b.className = 'vw-chip' + (m === n ? ' on' : '');
+      b.textContent = m;
+      b.onclick = () => openSlideViewer(m);
+      chips.appendChild(b);
+    }
+  }
   $('#slide-viewer .viewer-bar').classList.remove('image-only');
   $('#viewer-label').textContent = `Slide ${n} of ${deck.count}`;
   $('#slide-viewer').classList.remove('hidden');
@@ -1145,12 +1184,23 @@ function autoGrow() {
 }
 $('#question').addEventListener('input', autoGrow);
 $('#question').addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); askQuestion($('#question').value); }
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); askFromComposer(); }
 });
-$('#composer').addEventListener('submit', (e) => { e.preventDefault(); askQuestion($('#question').value); });
+$('#composer').addEventListener('submit', (e) => { e.preventDefault(); askFromComposer(); });
+function askFromComposer() {
+  const q = $('#question').value;
+  if (!q.trim() || state.activeRequest) return;
+  const quote = state.quote;
+  clearQuote();
+  askQuestion(q, undefined, { quote });
+}
 $('#stop').addEventListener('click', stop);
 document.addEventListener('keydown', (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); $('#question').focus(); }
+  if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'n') { e.preventDefault(); newChat(); return; }
+  if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'f') { e.preventDefault(); openSearch(); return; }
+  if (e.key === 'Escape' && !$('#search').classList.contains('hidden')) { closeSearch(); return; }
+  if (e.key === 'Escape' && !$('#sel-pop').classList.contains('hidden')) { hideSelPop(); return; }
   if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); moveSlide(e.key === 'ArrowLeft' ? -1 : 1); return; }
   if (e.key === 'Escape' && !$('#slide-viewer').classList.contains('hidden')) { $('#slide-viewer').classList.add('hidden'); return; }
   if (e.key === 'Escape') {
@@ -1181,18 +1231,301 @@ $('#more-menu').addEventListener('click', async (e) => {
   const action = e.target.dataset.action;
   if (!action || !state.ctxId) return;
   if (action === 'reveal') api.revealLecture(state.ctxId);
-  if (action === 'clear') {
-    if (!confirm('Clear this conversation? This can’t be undone.')) return;
-    await api.clearContext(state.ctxId);
-    state.history = [];
+  if (action === 'new') newChat();
+  if (action === 'search') openSearch();
+  if (action === 'clear') deleteChat(state.ctx?.chatId);
+});
+
+// ---------------------------------------------------------------------------
+// Chats: several per lecture (⌘N starts a new one)
+// ---------------------------------------------------------------------------
+function toast(message) {
+  showToast((t, close) => { t.textContent = message; setTimeout(close, 3500); });
+}
+
+function renderChatsBtn() {
+  const btn = $('#chats-btn');
+  btn.classList.toggle('hidden', !state.ctxId);
+  if (!state.ctxId) return;
+  const chats = state.ctx?.chats || [];
+  const cur = chats.find((c) => c.id === state.ctx.chatId);
+  $('#chats-label').textContent = cur ? cur.title : chats.length ? 'New chat' : 'Chat';
+  btn.title = `${chats.length} chat${chats.length === 1 ? '' : 's'} for this lecture · ⌘N for a new chat`;
+}
+
+function noteChatActivity(question) {
+  if (!state.ctx) return;
+  const chats = state.ctx.chats || (state.ctx.chats = []);
+  let cur = chats.find((c) => c.id === state.ctx.chatId);
+  if (!cur) { cur = { id: state.ctx.chatId, title: question.length > 70 ? question.slice(0, 68) + '…' : question }; chats.unshift(cur); }
+  cur.updated = Date.now();
+  chats.sort((a, b) => (b.updated || 0) - (a.updated || 0));
+  renderChatsBtn();
+}
+
+function applyChat(data) {
+  state.ctx = { ...state.ctx, history: data.history, chatId: data.chatId, chats: data.chats };
+  state.history = data.history;
+  clearQuote();
+  renderThread();
+  renderChatsBtn();
+}
+
+async function newChat() {
+  if (!state.ctxId) return;
+  if (state.activeRequest) await stop();
+  if (!state.history.length) { $('#question').focus(); return; }
+  try { applyChat(await api.newChat(state.ctxId)); } catch (e) { showNotice(cleanErr(e)); return; }
+  $('#question').focus();
+}
+
+async function switchChat(chatId) {
+  if (!state.ctxId || chatId === state.ctx?.chatId) return;
+  if (state.activeRequest) await stop();
+  try { applyChat(await api.openChat(state.ctxId, chatId)); } catch (e) { showNotice(cleanErr(e)); }
+}
+
+async function deleteChat(chatId) {
+  if (!state.ctxId || !chatId) return;
+  const chat = state.ctx.chats?.find((c) => c.id === chatId);
+  if (!chat && chatId === state.ctx.chatId && !state.history.length) return;
+  if (!confirm(`Delete the chat “${chat?.title || 'this chat'}”? This can’t be undone.`)) return;
+  if (state.activeRequest && chatId === state.ctx.chatId) await stop();
+  const data = await api.deleteChat(state.ctxId, chatId);
+  if (!data.chats.length) {
     for (const c of state.library.courses) {
       if (c.scopeId === state.ctxId) c.scopeHasChat = false;
       for (const l of [...c.lectures, ...c.other]) if (l.id === state.ctxId) l.hasChat = false;
     }
     renderSidebar();
-    renderThread();
   }
+  applyChat(data);
+}
+
+function relTime(ts) {
+  if (!ts) return '';
+  const mins = Math.round((Date.now() - ts) / 60000);
+  if (mins < 1) return 'just now';
+  if (mins < 60) return `${mins} min ago`;
+  const hrs = Math.round(mins / 60);
+  if (hrs < 24) return `${hrs} h ago`;
+  const days = Math.round(hrs / 24);
+  if (days < 7) return days === 1 ? 'yesterday' : `${days} days ago`;
+  return new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+$('#chats-btn').addEventListener('click', (e) => {
+  e.stopPropagation();
+  const menu = $('#chats-menu');
+  if (!menu.classList.contains('hidden')) { menu.classList.add('hidden'); return; }
+  menu.innerHTML = '';
+  const nb = document.createElement('button');
+  nb.className = 'chat-new';
+  nb.innerHTML = '<span>+ New chat</span><span class="kbd">⌘N</span>';
+  nb.onclick = () => { menu.classList.add('hidden'); newChat(); };
+  menu.appendChild(nb);
+  const chats = state.ctx?.chats || [];
+  if (!chats.length) menu.appendChild(Object.assign(document.createElement('div'), { className: 'chat-empty', textContent: 'No chats yet for this lecture.' }));
+  for (const c of chats) {
+    const row = document.createElement('div');
+    row.className = 'chat-row' + (c.id === state.ctx.chatId ? ' current' : '');
+    const main = document.createElement('button');
+    main.className = 'chat-open';
+    main.innerHTML = '<span class="chat-title"></span><span class="chat-time"></span>';
+    main.querySelector('.chat-title').textContent = c.title;
+    main.querySelector('.chat-time').textContent = relTime(c.updated);
+    main.onclick = () => { menu.classList.add('hidden'); switchChat(c.id); };
+    const del = document.createElement('button');
+    del.className = 'chat-del';
+    del.textContent = '×';
+    del.title = 'Delete this chat';
+    del.onclick = (ev) => { ev.stopPropagation(); menu.classList.add('hidden'); deleteChat(c.id); };
+    row.append(main, del);
+    menu.appendChild(row);
+  }
+  const r = $('#chats-btn').getBoundingClientRect();
+  menu.style.top = `${r.bottom + 6}px`;
+  menu.style.right = `${Math.max(12, window.innerWidth - r.right)}px`;
+  menu.classList.remove('hidden');
 });
+document.addEventListener('click', (e) => { if (!e.target.closest?.('#chats-menu')) $('#chats-menu').classList.add('hidden'); });
+
+// ---------------------------------------------------------------------------
+// Show me where: open the slides an answer (or one lecture sentence) came from
+// ---------------------------------------------------------------------------
+async function ensureDeck() {
+  if (state.ctx?.kind !== 'lecture') return false;
+  if (deck.id === state.ctxId && deck.doc) return true;
+  const id = state.ctxId;
+  const bytes = await api.lecturePdf(id);
+  if (!bytes || state.ctxId !== id) return false;
+  await deck.load(id, bytes);
+  return true;
+}
+
+async function showWhere(answerText) {
+  const slides = await api.whereAnswer(state.ctxId, answerText).catch(() => []);
+  if (!slides.length) { toast('Couldn’t match this answer to a particular slide.'); return; }
+  if (!(await ensureDeck())) return;
+  openSlideViewer(slides[0], slides);
+}
+
+$('#thread').addEventListener('click', async (e) => {
+  const span = e.target.closest('.lecture-ctx .turn .a .src.lec');
+  if (!span || e.target.closest('a, button')) return;
+  if (!window.getSelection().isCollapsed) return; // selecting text, not clicking
+  const n = await api.whereText(state.ctxId, span.textContent).catch(() => null);
+  if (!n) { toast('Couldn’t find the slide for that sentence.'); return; }
+  if (await ensureDeck()) openSlideViewer(n, null);
+});
+
+// ---------------------------------------------------------------------------
+// Highlight to ask: select words in an answer
+// ---------------------------------------------------------------------------
+let selInfo = null;
+function hideSelPop() { $('#sel-pop').classList.add('hidden'); selInfo = null; }
+
+function setQuote(text) {
+  state.quote = text;
+  $('#quote-chip .qc-text').textContent = text.length > 220 ? text.slice(0, 218) + '…' : text;
+  $('#quote-chip').classList.remove('hidden');
+}
+function clearQuote() {
+  state.quote = null;
+  $('#quote-chip').classList.add('hidden');
+}
+$('#quote-chip .qc-x').addEventListener('click', () => { clearQuote(); $('#question').focus(); });
+
+function checkSelection() {
+  const sel = window.getSelection();
+  const text = sel.toString().replace(/\s+/g, ' ').trim();
+  if (sel.isCollapsed || text.length < 2 || !sel.rangeCount) return hideSelPop();
+  const range = sel.getRangeAt(0);
+  const node = range.commonAncestorContainer.nodeType === 1 ? range.commonAncestorContainer : range.commonAncestorContainer.parentElement;
+  const answerEl = node.closest('#thread .turn .a');
+  if (!answerEl || node.closest('.cards-panel, .quiz')) return hideSelPop();
+  const turnEl = answerEl.closest('.turn');
+  selInfo = { text, turnEl, question: turnEl.dataset.question || '' };
+  const pop = $('#sel-pop');
+  pop.querySelector('[data-act="cards"]').hidden = !state.cardNote || isScope();
+  pop.classList.remove('hidden');
+  const r = range.getBoundingClientRect();
+  const w = pop.offsetWidth;
+  const h = pop.offsetHeight;
+  pop.style.left = `${Math.min(window.innerWidth - w - 8, Math.max(8, r.left + r.width / 2 - w / 2))}px`;
+  pop.style.top = `${r.top - h - 8 < 8 ? r.bottom + 8 : r.top - h - 8}px`;
+}
+document.addEventListener('mouseup', (e) => { if (!e.target.closest?.('#sel-pop')) setTimeout(checkSelection, 0); });
+document.addEventListener('keyup', (e) => { if (e.shiftKey) setTimeout(checkSelection, 0); });
+$('#thread').addEventListener('scroll', hideSelPop);
+$('#sel-pop').addEventListener('mousedown', (e) => e.preventDefault());
+$('#sel-pop').addEventListener('click', (e) => {
+  const act = e.target.dataset.act;
+  if (!act || !selInfo) return;
+  const { text, turnEl, question } = selInfo;
+  hideSelPop();
+  window.getSelection().removeAllRanges();
+  if (act === 'ask') { setQuote(text); $('#question').focus(); }
+  if (act === 'simpler') askQuestion('Explain this part more simply.', undefined, { quote: text });
+  if (act === 'cards') openCardsPanel({ el: turnEl }, question, text);
+});
+
+// ---------------------------------------------------------------------------
+// Search every chat and slide (⌘⇧F)
+// ---------------------------------------------------------------------------
+let searchTimer = null;
+let searchItems = [];
+let searchSel = 0;
+function openSearch() {
+  $('#search').classList.remove('hidden');
+  const input = $('#search-input');
+  input.focus();
+  input.select();
+  if (input.value.trim()) runSearch();
+}
+function closeSearch() { $('#search').classList.add('hidden'); }
+$('#search').addEventListener('click', (e) => { if (e.target.id === 'search') closeSearch(); });
+$('#search-input').addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(runSearch, 160); });
+$('#search-input').addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    if (!searchItems.length) return;
+    searchSel = (searchSel + (e.key === 'ArrowDown' ? 1 : -1) + searchItems.length) % searchItems.length;
+    paintSearchSel();
+  }
+  if (e.key === 'Enter' && searchItems[searchSel]) { e.preventDefault(); openSearchResult(searchItems[searchSel].r); }
+});
+
+function highlightTerms(el, text, terms) {
+  el.textContent = '';
+  if (!terms.length) { el.textContent = text; return; }
+  const re = new RegExp(`(${terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'gi');
+  let last = 0;
+  for (const m of text.matchAll(re)) {
+    el.append(text.slice(last, m.index), Object.assign(document.createElement('mark'), { textContent: m[0] }));
+    last = m.index + m[0].length;
+  }
+  el.append(text.slice(last));
+}
+
+async function runSearch() {
+  const q = $('#search-input').value.trim();
+  const box = $('#search-results');
+  searchItems = [];
+  searchSel = 0;
+  if (q.length < 2) { box.innerHTML = ''; return; }
+  const res = await api.search(q).catch(() => ({ chats: [], slides: [] }));
+  if ($('#search-input').value.trim() !== q) return;
+  const terms = q.toLowerCase().split(/\s+/).filter((t) => t.length >= 2);
+  box.innerHTML = '';
+  if (!res.chats.length && !res.slides.length) { box.innerHTML = '<div class="search-empty">Nothing found.</div>'; return; }
+  const section = (label, list, kind) => {
+    if (!list.length) return;
+    box.appendChild(Object.assign(document.createElement('div'), { className: 'search-section', textContent: label }));
+    for (const r of list) {
+      const b = document.createElement('button');
+      b.className = 'search-item';
+      const top = document.createElement('div');
+      top.className = 'si-top';
+      const where = `${r.number != null ? r.number + '. ' : ''}${r.title}`;
+      top.textContent = kind === 'chat' ? `${where} · ${r.chatTitle}` : `${where} · slide ${r.n}`;
+      const meta = document.createElement('span');
+      meta.className = 'si-meta';
+      meta.textContent = kind === 'chat' ? `${r.role === 'user' ? 'You asked' : 'Answer'}${r.ts ? ' · ' + relTime(r.ts) : ''}` : splitCourse(r.course).title;
+      top.appendChild(meta);
+      const snip = document.createElement('div');
+      snip.className = 'si-snip';
+      highlightTerms(snip, r.snippet, terms);
+      b.append(top, snip);
+      const idx = searchItems.length;
+      b.onmouseenter = () => { searchSel = idx; paintSearchSel(); };
+      b.onclick = () => openSearchResult({ ...r, kind });
+      searchItems.push({ el: b, r: { ...r, kind } });
+      box.appendChild(b);
+    }
+  };
+  section('Chats', res.chats, 'chat');
+  section('Slides', res.slides, 'slide');
+  paintSearchSel();
+}
+function paintSearchSel() {
+  searchItems.forEach((it, i) => it.el.classList.toggle('sel', i === searchSel));
+  searchItems[searchSel]?.el.scrollIntoView({ block: 'nearest' });
+}
+
+async function openSearchResult(r) {
+  closeSearch();
+  if (state.ctxId !== r.contextId) await openContext(r.contextId);
+  if (state.ctxId !== r.contextId) return;
+  if (r.kind === 'slide') { if (await ensureDeck()) openSlideViewer(r.n, null); return; }
+  if (state.ctx.chatId !== r.chatId) await switchChat(r.chatId);
+  const el = document.querySelector(`#thread .turn[data-msg="${r.index}"], #thread .turn[data-amsg="${r.index}"]`);
+  if (!el) return;
+  el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  el.classList.remove('flash');
+  void el.offsetWidth;
+  el.classList.add('flash');
+}
 
 // ---------------------------------------------------------------------------
 // Settings
