@@ -591,3 +591,14 @@ body[data-size="l"] { --answer-size: 18.5px; }
 .search-item mark { background: var(--accent-soft); color: var(--text); border-radius: 3px; padding: 0 1px; }
 .search-empty { padding: 18px; text-align: center; color: var(--text-faint); font-size: 13px; }
 .search-hint { font-size: 11px; color: var(--text-faint); padding: 8px 16px; border-top: 1px solid var(--line); }
+
+/* ---------- Answer actions: one quiet row ---------- */
+.turn-actions { flex-wrap: nowrap; align-items: center; gap: 6px; }
+.turn-actions .followup-btn .caret { font-size: 9px; opacity: .6; margin-left: 2px; }
+.turn-actions .icon-act { display: inline-grid; place-items: center; width: 30px; height: 28px; padding: 0; border-radius: 7px; color: var(--text-faint); }
+.turn-actions .icon-act:hover { color: var(--text); background: rgba(var(--fg-rgb),.06); }
+.turn-actions .icon-act.accent { color: var(--accent); }
+.menu.followup-menu { position: fixed; right: auto; min-width: 230px; width: max-content; }
+.followup-menu button { display: flex; flex-direction: column; gap: 1px; }
+.followup-menu .fm-label { color: var(--text); font-weight: 550; }
+.followup-menu .fm-sub { font-size: 11.5px; color: var(--text-faint); }

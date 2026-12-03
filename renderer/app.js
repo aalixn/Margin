@@ -600,65 +600,87 @@ const FOLLOW_UPS = [
 const MODEL_NAMES = { haiku: 'Haiku', sonnet: 'Sonnet', opus: 'Opus' };
 const NEXT_MODEL = { haiku: 'sonnet', sonnet: 'opus' };
 
+const ICONS = {
+  where: '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="2.5" y="3.5" width="15" height="10" rx="1.5"/><path d="M7 17h6M10 13.5V17"/><circle cx="10" cy="8.5" r="1.6" fill="currentColor" stroke="none"/></svg>',
+  cards: '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><rect x="3" y="5.5" width="11" height="11" rx="2"/><path d="M6.5 3.5h8a2 2 0 0 1 2 2v8"/><path d="M8.5 8.5v5M6 11h5"/></svg>',
+  copy: '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="6.5" y="6.5" width="10" height="10" rx="2"/><path d="M13.5 6.5v-1a2 2 0 0 0-2-2h-6a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h1"/></svg>',
+  check: '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 10.5 3.5 3.5 7.5-8"/></svg>',
+};
+
+function iconButton(icon, title, onclick) {
+  const b = document.createElement('button');
+  b.className = 'icon-act';
+  b.innerHTML = ICONS[icon];
+  b.title = title;
+  b.setAttribute('aria-label', title);
+  b.onclick = onclick;
+  return b;
+}
+
 function addTurnActions(turn, text, question, model, index, tokens) {
   const bar = document.createElement('div');
   bar.className = 'turn-actions';
+  const answeredBy = model && MODEL_NAMES[model] ? `Answered by ${MODEL_NAMES[model]}` + (tokens ? ` · ${fmtTokens(tokens)} tokens` : '') : '';
   const next = NEXT_MODEL[model];
   if (next && Number.isInteger(index)) {
     const more = document.createElement('button');
     more.className = 'follow more-btn';
     more.innerHTML = '<span>More detail</span><span class="more-model"></span>';
     more.querySelector('.more-model').textContent = MODEL_NAMES[next];
-    more.title = `Answer this again with ${MODEL_NAMES[next]}`;
+    more.title = `Answer this again in full with ${MODEL_NAMES[next]}` + (answeredBy ? ` (${answeredBy.toLowerCase()})` : '');
     more.onclick = () => askQuestion(question, undefined, { model: next, replace: { turn, index } });
     bar.appendChild(more);
   }
-  for (const [label, prompt] of FOLLOW_UPS) {
-    const b = document.createElement('button');
-    b.className = 'follow';
-    b.textContent = label;
-    b.onclick = () => askQuestion(prompt, undefined, { depth: label === 'Go deeper' ? 'full' : undefined });
-    bar.appendChild(b);
-  }
-  const qz = document.createElement('button');
-  qz.className = 'follow follow-quiz';
-  qz.textContent = 'Quiz me on this';
-  qz.onclick = () => startQuiz({ count: 3, focus: `only what you explained in your answer to my question "${(question || '').slice(0, 300)}"` });
-  bar.appendChild(qz);
-  if (state.ctx?.kind === 'lecture') {
-    const wb = document.createElement('button');
-    wb.className = 'follow where-btn';
-    wb.textContent = 'Show me where';
-    wb.title = 'Open the slides this answer came from. You can also click any plain (lecture) sentence.';
-    wb.onclick = () => showWhere(text);
-    bar.appendChild(wb);
-  }
-  if (state.cardNote && !isScope()) {
-    const cb = document.createElement('button');
-    cb.className = 'follow follow-cards';
-    cb.textContent = '+ Cards';
-    cb.title = `Make cards from this answer and add them to “${state.cardNote.name}” in Anki Papers`;
-    cb.onclick = () => openCardsPanel(turn, question, text);
-    bar.appendChild(cb);
-  }
+
+  // Follow-ups live in one small menu
+  const fu = document.createElement('button');
+  fu.className = 'follow followup-btn';
+  fu.innerHTML = 'Follow up <span class="caret">▾</span>';
+  fu.onclick = (e) => {
+    e.stopPropagation();
+    const menu = $('#followup-menu');
+    if (!menu.classList.contains('hidden') && menu._owner === fu) { menu.classList.add('hidden'); return; }
+    menu.innerHTML = '';
+    menu._owner = fu;
+    const item = (label, sub, act) => {
+      const b = document.createElement('button');
+      b.innerHTML = '<span class="fm-label"></span><span class="fm-sub"></span>';
+      b.querySelector('.fm-label').textContent = label;
+      b.querySelector('.fm-sub').textContent = sub;
+      b.onclick = () => { menu.classList.add('hidden'); act(); };
+      menu.appendChild(b);
+    };
+    item('Simpler', 'Explain it again more simply', () => askQuestion(FOLLOW_UPS[0][1]));
+    item('Go deeper', 'The mechanism and how it connects', () => askQuestion(FOLLOW_UPS[1][1], undefined, { depth: 'full' }));
+    item('Example', 'A concrete example', () => askQuestion(FOLLOW_UPS[2][1]));
+    item('Quiz me on this', '3 questions on just this answer', () => startQuiz({ count: 3, focus: `only what you explained in your answer to my question "${(question || '').slice(0, 300)}"` }));
+    const r = fu.getBoundingClientRect();
+    menu.classList.remove('hidden');
+    const h = menu.offsetHeight;
+    menu.style.left = `${r.left}px`;
+    menu.style.top = `${r.bottom + 6 + h > window.innerHeight - 8 ? r.top - h - 6 : r.bottom + 6}px`;
+  };
+  bar.appendChild(fu);
+
   const sep = document.createElement('span');
   sep.className = 'sep';
   bar.appendChild(sep);
-  const copy = document.createElement('button');
-  copy.textContent = 'Copy';
-  copy.onclick = async () => {
-    await navigator.clipboard.writeText(toPlain(text));
-    copy.textContent = 'Copied';
-    setTimeout(() => (copy.textContent = 'Copy'), 1200);
-  };
-  bar.appendChild(copy);
-  if (model && MODEL_NAMES[model]) {
-    const tag = document.createElement('span');
-    tag.className = 'model-tag';
-    tag.textContent = MODEL_NAMES[model];
-    tag.title = `Answered by ${MODEL_NAMES[model]}` + (tokens ? ` · ${fmtTokens(tokens)} tokens` : '');
-    bar.appendChild(tag);
+  if (state.ctx?.kind === 'lecture') {
+    bar.appendChild(iconButton('where', 'Show me where: open the slides this came from (you can also click a plain sentence)', () => showWhere(text)));
   }
+  if (state.cardNote && !isScope()) {
+    const cb = iconButton('cards', `Make cards for “${state.cardNote.name}”`, () => openCardsPanel(turn, question, text));
+    cb.classList.add('accent');
+    bar.appendChild(cb);
+  }
+  const copy = iconButton('copy', 'Copy answer', async () => {
+    await navigator.clipboard.writeText(toPlain(text));
+    copy.innerHTML = ICONS.check;
+    copy.title = 'Copied';
+    setTimeout(() => { copy.innerHTML = ICONS.copy; copy.title = 'Copy answer'; }, 1200);
+  });
+  bar.appendChild(copy);
+  if (!next && answeredBy) bar.title = answeredBy;
   turn.el.appendChild(bar);
 }
 
@@ -1349,6 +1371,8 @@ $('#chats-btn').addEventListener('click', (e) => {
   menu.classList.remove('hidden');
 });
 document.addEventListener('click', (e) => { if (!e.target.closest?.('#chats-menu')) $('#chats-menu').classList.add('hidden'); });
+document.addEventListener('click', (e) => { if (!e.target.closest?.('#followup-menu')) $('#followup-menu').classList.add('hidden'); });
+$('#thread').addEventListener('scroll', () => $('#followup-menu').classList.add('hidden'));
 
 // ---------------------------------------------------------------------------
 // Show me where: open the slides an answer (or one lecture sentence) came from
