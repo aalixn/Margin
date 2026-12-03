@@ -1,4 +1,7 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, nativeTheme, globalShortcut, Notification, screen } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, nativeTheme, globalShortcut, Notification, screen, nativeImage, Menu } = require('electron');
+const os = require('os');
+const { execFile } = require('child_process');
+const { Follower } = require('./lib/follow');
 const path = require('path');
 const fs = require('fs');
 const { Store } = require('./lib/store');
@@ -8,6 +11,8 @@ const ai = require('./lib/ai');
 
 let win;
 let quickWin = null;
+let currentSlide = null; // { contextId, n, auto } — the slide you're looking at, shared by both windows
+let follower = null;
 let store;
 const running = new Map(); // requestId -> AbortController
 
@@ -303,7 +308,7 @@ function registerIpc() {
     return true;
   });
 
-  ipcMain.handle('ask', async (event, { requestId, contextId, question, kind, model: modelOverride, replaceIndex }) => {
+  ipcMain.handle('ask', async (event, { requestId, contextId, question, kind, model: modelOverride, replaceIndex, images }) => {
     const ctx = findContext(contextId);
     if (!ctx) throw new Error('Lecture not found.');
     let display = question;
@@ -315,6 +320,8 @@ function registerIpc() {
     }
     const opts = aiOptions();
     if (modelOverride && ai.MODELS[modelOverride]) opts.model = modelOverride;
+    images = (Array.isArray(images) ? images : []).filter((i) => i && /^image\/(jpeg|png|gif|webp)$/.test(i.mediaType) && typeof i.data === 'string' && i.data.length < 7_000_000).slice(0, 4);
+    const slideN = kind !== 'plan' && ctx.kind === 'lecture' && currentSlide?.contextId === contextId ? currentSlide.n : null;
     const fullHistory = store.readHistory(contextId);
     // "More detail" re-answers an earlier question with a stronger model, replacing that answer
     const replacing = Number.isInteger(replaceIndex) && fullHistory[replaceIndex]?.role === 'assistant' && fullHistory[replaceIndex - 1]?.role === 'user';
@@ -333,6 +340,8 @@ function registerIpc() {
         system,
         history,
         question,
+        images,
+        slideNote: slideN ? `[I'm looking at slide ${slideN} of this lecture right now (its content is under "--- Slide ${slideN} ---"). "This slide", "this" or "here" means that slide. Don't mention the slide number in your answer.]` : null,
         signal: controller.signal,
         onModel: (mdl) => { usedModel = mdl; send('ask:model', { model: mdl }); },
         onUsage: (u) => { recordUsage(u); usedTokens = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.output_tokens || 0); },
@@ -353,7 +362,10 @@ function registerIpc() {
           latest[replaceIndex] = entry;
           store.writeHistory(contextId, latest);
         } else {
-          store.writeHistory(contextId, [...history, { role: 'user', content: display, ts: now }, entry]);
+          const userEntry = { role: 'user', content: display, ts: now };
+          if (images.length) userEntry.images = images.map((i) => i.thumb).filter(Boolean);
+          if (slideN) userEntry.slide = slideN;
+          store.writeHistory(contextId, [...history, userEntry, entry]);
         }
         sendAll('history:changed', { contextId, from: event.sender.id });
       }
@@ -394,8 +406,56 @@ function registerIpc() {
     const label = ctx.kind === 'scope'
       ? `${ctx.course.name.split(' - ')[0]} · Exam scope`
       : `${ctx.lectures[0].number != null ? ctx.lectures[0].number + '. ' : ''}${ctx.lectures[0].title}`;
-    return { id, label };
+    const slide = ctx.kind === 'lecture' && currentSlide?.contextId === id ? currentSlide.n : null;
+    return { id, label, slide };
   });
+
+  // ---------- Screenshots ----------
+  ipcMain.handle('capture:region', async (event) => {
+    if (process.platform !== 'darwin') throw new Error('Screenshots are only available on macOS.');
+    const fromQuick = quickWin && !quickWin.isDestroyed() && event.sender === quickWin.webContents;
+    const file = path.join(os.tmpdir(), `margin-capture-${Date.now()}.png`);
+    // Step out of the way so you can select what's behind Margin
+    if (fromQuick) quickWin.hide(); else if (win && !win.isDestroyed()) win.hide();
+    await new Promise((r) => setTimeout(r, 150));
+    await new Promise((resolve) => execFile('screencapture', ['-i', '-x', file], () => resolve()));
+    if (fromQuick) { quickWin.show(); quickWin.focus(); } else if (win && !win.isDestroyed()) { win.show(); win.focus(); }
+    if (!fs.existsSync(file)) return null; // cancelled with Esc
+    try { return imageForClaude(nativeImage.createFromPath(file)); } finally { fs.unlink(file, () => {}); }
+  });
+  ipcMain.handle('image:prepare', (_e, dataUrl) => imageForClaude(nativeImage.createFromDataURL(dataUrl)));
+
+  // ---------- Dictation (macOS's own) ----------
+  ipcMain.handle('dictation:start', () => {
+    if (process.platform === 'darwin') { try { Menu.sendActionToFirstResponder('startDictation:'); return true; } catch { return false; } }
+    return false;
+  });
+
+  // ---------- Slides you're looking at ----------
+  ipcMain.handle('lecture:pdf', (_e, id) => {
+    const ctx = findContext(id);
+    if (!ctx || ctx.kind !== 'lecture') return null;
+    return fs.readFileSync(ctx.lectures[0].slidesPath);
+  });
+  ipcMain.handle('slide:get', () => currentSlide);
+  ipcMain.handle('slide:set', (_e, { contextId, n }) => setCurrentSlide(contextId, n, false));
+  ipcMain.handle('follow:start', async (_e, contextId) => {
+    const ctx = findContext(contextId);
+    if (!ctx || ctx.kind !== 'lecture') return { status: 'off' };
+    const pages = (await extractSlides(ctx.lectures[0].slidesPath, store.cacheDir)).pages;
+    if (!follower) {
+      follower = new Follower({
+        getMaskWindows: () => process.env.MARGIN_TEST_NOMASK ? [] : BrowserWindow.getAllWindows().filter((w) => w.isVisible() && !w.isMinimized()).map((w) => w.getBounds()),
+        onSlide: (n) => setCurrentSlide(follower.contextId, n, true),
+        onStatus: (status) => sendAll('follow:status', { status }),
+      });
+    }
+    follower.contextId = contextId;
+    await follower.start(pages);
+    return { status: follower.status };
+  });
+  ipcMain.handle('follow:stop', () => { follower?.stop(); return true; });
+  ipcMain.handle('follow:openSettings', () => shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture'));
   ipcMain.handle('quick:resize', (_e, height) => {
     if (!quickWin || quickWin.isDestroyed()) return;
     const [w] = quickWin.getSize();
@@ -610,3 +670,25 @@ Make me a practical study plan for today: which lectures and topics to focus on,
 }
 
 if (process.env.MARGIN_TEST) global.marginTest = { showQuick, checkForNewLectures };
+
+function setCurrentSlide(contextId, n, auto) {
+  currentSlide = n ? { contextId, n, auto } : null;
+  sendAll('slide:changed', { contextId, n: n || null, auto: !!auto });
+  return currentSlide;
+}
+
+// Screenshots go to Claude as JPEGs, scaled down to what Claude actually uses (smaller = fewer tokens)
+function imageForClaude(img) {
+  if (!img || img.isEmpty()) return null;
+  const maxSide = store.edition === 'public' ? 1092 : 1568;
+  const { width, height } = img.getSize();
+  const scale = Math.min(1, maxSide / Math.max(width, height));
+  const full = scale < 1 ? img.resize({ width: Math.round(width * scale), height: Math.round(height * scale), quality: 'best' }) : img;
+  const thumbScale = Math.min(1, 360 / Math.max(width, height));
+  const thumb = img.resize({ width: Math.max(1, Math.round(width * thumbScale)), height: Math.max(1, Math.round(height * thumbScale)), quality: 'good' });
+  return {
+    mediaType: 'image/jpeg',
+    data: full.toJPEG(85).toString('base64'),
+    thumb: 'data:image/jpeg;base64,' + thumb.toJPEG(75).toString('base64'),
+  };
+}

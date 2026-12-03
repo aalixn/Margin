@@ -118,6 +118,20 @@ Press **⌥ Space** anywhere, even over a full-screen lecture video, and a small
 
 In the personal edition, Margin keeps one Claude process warmed up in the background, so a question starts answering without waiting for Claude Code to launch. Settings → **Answer style** is **Fast** by default (no thinking step before answering); **Thoughtful** lets Claude think first, which is slower but better for tricky questions. Haiku is the quickest model if you want even faster answers.
 
+## Ask about your screen
+
+Click the 📷 button (in the main window or the ⌥ Space bar) and drag a box around anything on screen, like a diagram in the lecture video. The picture goes with your question, and Claude answers using it and your slides. You can also paste (⌘V) or drop images into the chat. Screenshots are scaled down before sending to keep them cheap. macOS asks once for **Screen Recording** permission.
+
+## Dictation
+
+The 🎤 button starts macOS dictation in the question box, so you can ask out loud. (Turn dictation on in System Settings → Keyboard → Dictation if it isn't already.)
+
+## Slides and "this slide"
+
+Click **Slides** in the top bar to show the lecture's slides beside the chat. Click a slide (or use ⌥← / ⌥→) and your questions are about that slide: "what does this graph show?" just works. Double-click a slide to see it large.
+
+**Auto-follow** (the switch above the slides) watches your screen while you watch the lecture or flip through your notes, and moves to the slide you're looking at. It reads the screen with text recognition that runs entirely on your Mac: nothing is sent anywhere, and it doesn't use any Claude tokens. It needs the same Screen Recording permission, and you can turn it off anytime.
+
 ## Follow-ups
 
 Every answer has **Simpler**, **Go deeper**, **Example** and **Quiz me on this** buttons underneath, so you can keep going without typing.

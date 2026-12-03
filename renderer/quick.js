@@ -5,6 +5,21 @@ const api = window.margin;
 const $ = (s) => document.querySelector(s);
 let ctx = null;
 let active = null; // { id, renderer }
+let attachments = [];
+
+function renderAttach() {
+  const box = $('#qattach');
+  box.innerHTML = '';
+  attachments.forEach((a, i) => {
+    const el = document.createElement('div');
+    el.className = 'attach';
+    el.innerHTML = '<img><button class="x">×</button>';
+    el.querySelector('img').src = a.thumb;
+    el.querySelector('.x').onclick = () => { attachments.splice(i, 1); renderAttach(); };
+    box.appendChild(el);
+  });
+  box.classList.toggle('hidden', !attachments.length);
+}
 
 function fit() {
   const h = $('#panel').getBoundingClientRect().height;
@@ -21,7 +36,7 @@ async function applySettings() {
 
 async function refreshContext() {
   ctx = await api.quickContext();
-  $('#qctx').textContent = ctx ? ctx.label : 'No lecture open';
+  $('#qctx').textContent = ctx ? ctx.label + (ctx.slide ? ` · slide ${ctx.slide}` : '') : 'No lecture open';
   $('#qin').placeholder = ctx ? 'Ask a question…' : 'Open a lecture in Margin first';
   $('#qin').disabled = !ctx;
 }
@@ -38,6 +53,11 @@ async function ask(question) {
   if (!question || !ctx || active) return;
   $('#qbody').classList.remove('hidden');
   $('#qq').textContent = question;
+  const imgs = attachments.slice();
+  attachments = [];
+  renderAttach();
+  $('#qimgs').innerHTML = '';
+  for (const a of imgs) { const im = document.createElement('img'); im.src = a.thumb; $('#qimgs').appendChild(im); }
   $('#qans').innerHTML = '<div class="thinking"><i></i><i></i><i></i></div>';
   $('#qstatus').textContent = 'Thinking…';
   $('#qin').value = '';
@@ -45,7 +65,7 @@ async function ask(question) {
   const renderer = new StreamRenderer($('#qans'));
   active = { id: requestId, renderer, started: false };
   try {
-    await api.ask({ requestId, contextId: ctx.id, question });
+    await api.ask({ requestId, contextId: ctx.id, question, images: imgs });
   } catch (e) {
     $('#qans').textContent = String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
     active = null;
@@ -81,6 +101,26 @@ document.addEventListener('keydown', (e) => {
   }
 });
 $('#qctx').addEventListener('click', () => api.quickOpenMain());
+$('#qshot').addEventListener('click', async () => {
+  try {
+    const img = await api.captureRegion();
+    if (img) { attachments.push(img); renderAttach(); }
+  } catch (e) { $('#qstatus').textContent = String(e.message || e); }
+  $('#qin').focus();
+});
+$('#qmic').addEventListener('click', async () => { $('#qin').focus(); await api.startDictation(); });
+$('#qin').addEventListener('paste', async (e) => {
+  const files = [...(e.clipboardData?.items || [])].filter((i) => i.type.startsWith('image/')).map((i) => i.getAsFile()).filter(Boolean);
+  if (!files.length) return;
+  e.preventDefault();
+  for (const f of files) {
+    const url = await new Promise((r) => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(f); });
+    const img = await api.prepareImage(url);
+    if (img) attachments.push(img);
+  }
+  renderAttach();
+});
+api.onSlideChanged(() => refreshContext());
 $('#qopen').addEventListener('click', () => api.quickOpenMain());
 
 applySettings();

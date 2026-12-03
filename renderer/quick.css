@@ -25,3 +25,10 @@ body.quick { display: block; background: transparent; overflow: hidden; padding:
 .qfoot { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; font-size: 11.5px; color: var(--text-faint); }
 .qfoot button { background: none; border: 0; color: var(--accent); font-size: 11.5px; padding: 4px 0; }
 .qfoot button:hover { text-decoration: underline; }
+
+.qrow .tool-btn { width: 30px; height: 30px; }
+.qattach { display: flex; gap: 8px; padding: 0 16px 12px; flex-wrap: wrap; }
+.qattach .attach { height: 48px; }
+#qimgs { margin: 0 0 8px; }
+#qimgs:empty { display: none; }
+#qimgs img { height: 48px; }

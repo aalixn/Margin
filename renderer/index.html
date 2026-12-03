@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:;" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:;" />
   <title>Margin</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
@@ -32,6 +32,7 @@
       </div>
       <div class="top-actions no-drag">
         <button id="deep-pill" class="deep-pill hidden"></button>
+        <button id="slides-btn" class="quiz-btn hidden" title="Show the slides (⌥← ⌥→ to move between them)"><svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="3.5" width="15" height="10" rx="1.5"/><path d="M7 17h6M10 13.5V17"/></svg>Slides</button>
         <button id="quiz-btn" class="quiz-btn" title="Quiz me on this" disabled>
           <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M7.5 7.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6"/><circle cx="10" cy="15" r=".6" fill="currentColor"/><circle cx="10" cy="10" r="8"/></svg>
           Quiz
@@ -55,6 +56,8 @@
       </div>
     </header>
 
+    <div id="body-row">
+    <div id="center">
     <section id="thread">
       <div id="welcome" class="welcome">
         <div class="welcome-mark"></div>
@@ -65,8 +68,11 @@
 
     <footer id="composer-wrap">
       <div id="notice" class="notice hidden"></div>
+      <div id="attachments" class="attachments hidden"></div>
       <form id="composer">
         <textarea id="question" rows="1" placeholder="Ask about this lecture…" spellcheck="true" disabled></textarea>
+        <button id="shot-btn" type="button" class="tool-btn" title="Ask about part of your screen: drag a box around it" disabled><svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M3 6.5h3l1.4-2h5.2l1.4 2h3v9H3z"/><circle cx="10" cy="11" r="2.9"/></svg></button>
+        <button id="mic-btn" type="button" class="tool-btn" title="Dictate your question (macOS dictation)" disabled><svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><rect x="7.5" y="2.8" width="5" height="9" rx="2.5"/><path d="M4.8 9.5a5.2 5.2 0 0 0 10.4 0M10 14.8v2.6"/></svg></button>
         <button id="send" type="submit" class="send" title="Ask (Enter)" disabled>
           <svg viewBox="0 0 20 20" width="16" height="16"><path fill="currentColor" d="M10 3.2 4.3 8.9l1.2 1.2 3.7-3.7V17h1.6V6.4l3.7 3.7 1.2-1.2z"/></svg>
         </button>
@@ -74,9 +80,29 @@
           <svg viewBox="0 0 20 20" width="14" height="14"><rect x="5" y="5" width="10" height="10" rx="2" fill="currentColor"/></svg>
         </button>
       </form>
-      <div class="hint">Enter to ask · Shift+Enter for a new line · ⌘K to focus</div>
+      <div class="hint">Enter to ask · Shift+Enter for a new line · ⌘K to focus · paste or drop images to ask about them</div>
     </footer>
+    </div>
+    <aside id="slides-panel" class="hidden">
+      <div class="slides-head">
+        <span class="slides-title">Slides</span>
+        <label class="follow-toggle" title="Watch your screen and move to the slide you're looking at. Runs entirely on this Mac.">
+          <input id="follow-toggle" type="checkbox" />
+          <span>Auto-follow</span>
+        </label>
+      </div>
+      <div id="follow-status" class="follow-status hidden"></div>
+      <div id="slides-list" class="slides-list"></div>
+    </aside>
+    </div>
   </main>
+
+  <div id="slide-viewer" class="overlay hidden">
+    <div class="viewer-box">
+      <canvas id="viewer-canvas"></canvas>
+      <div class="viewer-bar"><button id="viewer-prev" class="btn">←</button><span id="viewer-label"></span><button id="viewer-next" class="btn">→</button><button id="viewer-ask" class="btn primary">Ask about this slide</button></div>
+    </div>
+  </div>
 
   <div id="ctx-menu" class="menu ctx hidden"></div>
   <div id="toasts"></div>

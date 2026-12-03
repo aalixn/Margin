@@ -1,4 +1,5 @@
 import { StreamRenderer, toPlain, toHtml } from './render.js';
+import { SlideDeck } from './slides.js';
 
 const api = window.margin;
 const $ = (s) => document.querySelector(s);
@@ -11,6 +12,9 @@ const state = {
   history: [],
   activeRequest: null,
   deepProgress: {},   // lectureId -> 0..1 while a full read is running
+  attachments: [],    // images to send with the next question: { mediaType, data, thumb }
+  slide: null,        // the slide you're looking at in the current lecture (1-based), or null
+  slidesOpen: localStorage.getItem('slidesOpen') !== '0',
   collapsed: new Set(JSON.parse(localStorage.getItem('collapsed') || '[]')),
   showHidden: new Set(), // courses where hidden lectures are temporarily shown
 };
@@ -196,6 +200,8 @@ function setComposerEnabled(on) {
   $('#question').disabled = !on;
   $('#question').placeholder = isScope() ? 'Ask across these lectures…' : 'Ask about this lecture…';
   $('#quiz-btn').disabled = !on;
+  $('#shot-btn').disabled = !on;
+  $('#mic-btn').disabled = !on;
   updateSendState();
 }
 
@@ -232,8 +238,13 @@ async function openContext(id) {
     $('#lecture-title').textContent = (l.number != null ? `${l.number}. ` : '') + l.title;
   }
   $('#topbar').classList.add('has-context');
+  state.attachments = [];
+  const cur = await api.getSlide();
+  state.slide = cur && cur.contextId === id ? cur.n : null;
   renderThread();
   renderDeepUI();
+  setupSlides();
+  renderAttachments();
   setComposerEnabled(true);
   $('#question').focus();
 }
@@ -515,7 +526,7 @@ function renderThread() {
   let turn = null;
   state.history.forEach((m, i) => {
     if (m.role === 'user') {
-      turn = addTurn(m.content, m.kind === 'quiz-request');
+      turn = addTurn(m.content, m.kind === 'quiz-request', { images: m.images, slide: m.slide });
     } else if (turn) {
       if (m.kind === 'quiz') renderQuiz(turn.answer, m, i);
       else {
@@ -527,7 +538,7 @@ function renderThread() {
   requestAnimationFrame(() => { $('#thread').scrollTop = $('#thread').scrollHeight; });
 }
 
-function addTurn(question, isQuiz = false) {
+function addTurn(question, isQuiz = false, extras = {}) {
   let inner = $('#thread .thread-inner');
   if (!inner || inner.querySelector('.intro')) {
     inner = freshThread();
@@ -538,9 +549,27 @@ function addTurn(question, isQuiz = false) {
   const q = document.createElement('div');
   q.className = 'q' + (isQuiz ? ' q-quiz' : '');
   q.textContent = question;
+  if (extras.slide) {
+    const s = document.createElement('span');
+    s.className = 'q-slide';
+    s.textContent = `· slide ${extras.slide}`;
+    q.appendChild(s);
+  }
   const answer = document.createElement('div');
   answer.className = 'a';
-  turn.append(q, answer);
+  turn.append(q);
+  if (extras.images?.length) {
+    const row = document.createElement('div');
+    row.className = 'q-images';
+    for (const src of extras.images) {
+      const img = document.createElement('img');
+      img.src = src;
+      img.onclick = () => openImage(src);
+      row.appendChild(img);
+    }
+    turn.append(row);
+  }
+  turn.append(answer);
   inner.appendChild(turn);
   return { el: turn, answer, question };
 }
@@ -620,7 +649,10 @@ async function askQuestion(question, kind, { model, replace } = {}) {
   hideNotice();
   if (!replace) { $('#question').value = ''; autoGrow(); }
 
-  const turn = replace ? replace.turn : addTurn(question);
+  const images = replace ? [] : state.attachments.slice();
+  const slideAtAsk = state.slide;
+  if (!replace) { state.attachments = []; renderAttachments(); }
+  const turn = replace ? replace.turn : addTurn(question, false, { images: images.map((i) => i.thumb), slide: slideAtAsk });
   if (replace) turn.el.querySelector('.turn-actions')?.remove();
   turn.answer.innerHTML = '<div class="thinking"><i></i><i></i><i></i></div>';
   if (!replace) $('#thread').scrollTop = $('#thread').scrollHeight;
@@ -646,7 +678,7 @@ async function askQuestion(question, kind, { model, replace } = {}) {
         let index;
         if (state.ctxId === contextId) {
           if (replace) { state.history[replace.index] = { role: 'assistant', content: text, model }; index = replace.index; }
-          else { state.history.push({ role: 'user', content: question }, { role: 'assistant', content: text, model }); index = state.history.length - 1; }
+          else { state.history.push({ role: 'user', content: question, images: images.map((i) => i.thumb), slide: slideAtAsk }, { role: 'assistant', content: text, model }); index = state.history.length - 1; }
         }
         addTurnActions(turn, text, question, model, index, tokens);
         markHasChat(contextId);
@@ -663,7 +695,7 @@ async function askQuestion(question, kind, { model, replace } = {}) {
   updateSendState();
 
   try {
-    await api.ask({ requestId, contextId, question, kind, model, replaceIndex: replace?.index });
+    await api.ask({ requestId, contextId, question, kind, model, replaceIndex: replace?.index, images: images.map(({ mediaType, data, thumb }) => ({ mediaType, data, thumb })) });
   } catch (e) {
     state.activeRequest?.onError(cleanErr(e));
     finish(requestId);
@@ -869,6 +901,224 @@ api.onHistoryChanged(async ({ contextId }) => {
 });
 
 // ---------------------------------------------------------------------------
+// Screenshots and images
+// ---------------------------------------------------------------------------
+function renderAttachments() {
+  const box = $('#attachments');
+  box.innerHTML = '';
+  if (state.slide && state.ctx?.kind === 'lecture') {
+    const chip = document.createElement('div');
+    chip.className = 'slide-chip';
+    chip.title = 'Questions are about this slide. Click × to ask about the whole lecture.';
+    const thumb = deck.copyThumb(state.slide, 46);
+    if (thumb) chip.appendChild(thumb);
+    const t = document.createElement('div');
+    t.innerHTML = '<strong></strong><span></span>';
+    t.querySelector('strong').textContent = `Slide ${state.slide}`;
+    t.querySelector('span').textContent = followOn() ? 'following your screen' : '“this slide” means this one';
+    chip.appendChild(t);
+    const x = document.createElement('button');
+    x.className = 'x';
+    x.textContent = '×';
+    x.onclick = () => api.setSlide(state.ctxId, null);
+    chip.appendChild(x);
+    box.appendChild(chip);
+  }
+  state.attachments.forEach((att, i) => {
+    const el = document.createElement('div');
+    el.className = 'attach';
+    const img = document.createElement('img');
+    img.src = att.thumb;
+    const x = document.createElement('button');
+    x.className = 'x';
+    x.textContent = '×';
+    x.onclick = () => { state.attachments.splice(i, 1); renderAttachments(); };
+    el.append(img, x);
+    box.appendChild(el);
+  });
+  box.classList.toggle('hidden', !box.children.length);
+}
+
+async function addImageDataUrl(dataUrl) {
+  if (state.attachments.length >= 4) { showNotice('You can attach up to 4 images per question.'); return; }
+  const img = await api.prepareImage(dataUrl);
+  if (img) { state.attachments.push(img); renderAttachments(); $('#question').focus(); }
+}
+
+function readFileAsDataUrl(file) {
+  return new Promise((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(r.result); r.onerror = reject; r.readAsDataURL(file); });
+}
+
+$('#shot-btn').addEventListener('click', async () => {
+  if (!state.ctxId) return;
+  try {
+    const img = await api.captureRegion();
+    if (img) { state.attachments.push(img); renderAttachments(); }
+  } catch (e) { showNotice(cleanErr(e)); }
+  $('#question').focus();
+});
+
+$('#question').addEventListener('paste', async (e) => {
+  const files = [...(e.clipboardData?.items || [])].filter((i) => i.type.startsWith('image/')).map((i) => i.getAsFile()).filter(Boolean);
+  if (!files.length) return;
+  e.preventDefault();
+  for (const f of files) await addImageDataUrl(await readFileAsDataUrl(f));
+});
+
+const thread = $('#thread');
+['dragenter', 'dragover'].forEach((t) => thread.addEventListener(t, (e) => {
+  if (!state.ctxId || ![...(e.dataTransfer?.items || [])].some((i) => i.type.startsWith('image/'))) return;
+  e.preventDefault();
+  thread.classList.add('dragging');
+}));
+['dragleave', 'drop'].forEach((t) => thread.addEventListener(t, () => thread.classList.remove('dragging')));
+thread.addEventListener('drop', async (e) => {
+  const files = [...(e.dataTransfer?.files || [])].filter((f) => f.type.startsWith('image/'));
+  if (!files.length || !state.ctxId) return;
+  e.preventDefault();
+  for (const f of files) await addImageDataUrl(await readFileAsDataUrl(f));
+});
+
+function openImage(src) {
+  const ov = $('#slide-viewer');
+  const canvas = $('#viewer-canvas');
+  const img = new Image();
+  img.onload = () => {
+    canvas.width = img.naturalWidth; canvas.height = img.naturalHeight;
+    canvas.getContext('2d').drawImage(img, 0, 0);
+    $('#viewer-label').textContent = 'Screenshot';
+    ov.querySelector('.viewer-bar').classList.add('image-only');
+    ov.classList.remove('hidden');
+  };
+  img.src = src;
+}
+
+// ---------------------------------------------------------------------------
+// Dictation: macOS's own (press the mic button, or the 🎤 / Fn key twice)
+// ---------------------------------------------------------------------------
+$('#mic-btn').addEventListener('click', async () => {
+  $('#question').focus();
+  const ok = await api.startDictation();
+  if (!ok) showNotice('Dictation isn’t available. Turn it on in System Settings → Keyboard → Dictation.');
+});
+
+// ---------------------------------------------------------------------------
+// Slides: the strip beside the chat, the viewer, and auto-follow
+// ---------------------------------------------------------------------------
+const deck = new SlideDeck();
+let thumbObserver = null;
+const followOn = () => localStorage.getItem('autoFollow') === '1';
+
+async function setupSlides() {
+  const isLecture = state.ctx?.kind === 'lecture';
+  $('#slides-btn').classList.toggle('hidden', !isLecture);
+  $('#slides-btn').classList.toggle('on', isLecture && state.slidesOpen);
+  $('#slides-panel').classList.toggle('hidden', !isLecture || !state.slidesOpen);
+  if (!isLecture) { deck.close(); api.stopFollow(); return; }
+  if (followOn()) startFollowing(); else api.stopFollow();
+  $('#follow-toggle').checked = followOn();
+  if (!state.slidesOpen) return;
+  const id = state.ctxId;
+  try {
+    const bytes = await api.lecturePdf(id);
+    if (!bytes || state.ctxId !== id) return;
+    await deck.load(id, bytes);
+  } catch { $('#slides-list').innerHTML = '<div class="follow-status">These slides couldn’t be drawn.</div>'; return; }
+  if (state.ctxId !== id) return;
+  const list = $('#slides-list');
+  list.innerHTML = '';
+  thumbObserver?.disconnect();
+  thumbObserver = new IntersectionObserver((entries) => {
+    for (const en of entries) {
+      if (!en.isIntersecting) continue;
+      const el = en.target;
+      thumbObserver.unobserve(el);
+      const n = Number(el.dataset.n);
+      const canvas = el.querySelector('canvas');
+      deck.render(n, canvas, 186).then(() => { deck.thumbs.set(n, canvas); if (n === state.slide) renderAttachments(); }).catch(() => {});
+    }
+  }, { root: list, rootMargin: '400px' });
+  for (let n = 1; n <= deck.count; n++) {
+    const el = document.createElement('div');
+    el.className = 'slide-thumb' + (n === state.slide ? ' current' : '');
+    el.dataset.n = n;
+    el.innerHTML = '<canvas></canvas><span class="n"></span>';
+    el.querySelector('.n').textContent = n;
+    el.title = 'Click: ask about this slide · Double-click: open it large';
+    el.onclick = () => api.setSlide(state.ctxId, state.slide === n ? null : n);
+    el.ondblclick = () => openSlideViewer(n);
+    list.appendChild(el);
+    thumbObserver.observe(el);
+  }
+  scrollToSlide(state.slide);
+}
+
+function scrollToSlide(n) {
+  if (!n) return;
+  const el = document.querySelector(`.slide-thumb[data-n="${n}"]`);
+  el?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+
+api.onSlideChanged(({ contextId, n }) => {
+  if (contextId !== state.ctxId) return;
+  state.slide = n;
+  document.querySelectorAll('.slide-thumb').forEach((el) => el.classList.toggle('current', Number(el.dataset.n) === n));
+  scrollToSlide(n);
+  renderAttachments();
+});
+
+$('#slides-btn').addEventListener('click', () => {
+  state.slidesOpen = !state.slidesOpen;
+  localStorage.setItem('slidesOpen', state.slidesOpen ? '1' : '0');
+  setupSlides();
+});
+
+function moveSlide(delta) {
+  if (state.ctx?.kind !== 'lecture' || !deck.count) return;
+  const n = Math.min(deck.count, Math.max(1, (state.slide || (delta > 0 ? 0 : deck.count + 1)) + delta));
+  api.setSlide(state.ctxId, n);
+}
+
+let viewerN = null;
+async function openSlideViewer(n) {
+  viewerN = n;
+  $('#slide-viewer .viewer-bar').classList.remove('image-only');
+  $('#viewer-label').textContent = `Slide ${n} of ${deck.count}`;
+  $('#slide-viewer').classList.remove('hidden');
+  await deck.render(n, $('#viewer-canvas'), Math.min(1000, window.innerWidth * 0.85));
+}
+$('#viewer-prev').addEventListener('click', () => viewerN > 1 && openSlideViewer(viewerN - 1));
+$('#viewer-next').addEventListener('click', () => viewerN < deck.count && openSlideViewer(viewerN + 1));
+$('#viewer-ask').addEventListener('click', () => { api.setSlide(state.ctxId, viewerN); $('#slide-viewer').classList.add('hidden'); $('#question').focus(); });
+$('#slide-viewer').addEventListener('click', (e) => { if (e.target.id === 'slide-viewer') $('#slide-viewer').classList.add('hidden'); });
+
+// Auto-follow
+async function startFollowing() {
+  const r = await api.startFollow(state.ctxId);
+  showFollowStatus(r.status);
+}
+$('#follow-toggle').addEventListener('change', (e) => {
+  localStorage.setItem('autoFollow', e.target.checked ? '1' : '0');
+  if (e.target.checked) startFollowing(); else { api.stopFollow(); showFollowStatus('off'); }
+  renderAttachments();
+});
+function showFollowStatus(status) {
+  const el = $('#follow-status');
+  el.className = 'follow-status';
+  if (!followOn() || status === 'off') { el.classList.add('hidden'); return; }
+  if (status === 'needs-permission') {
+    el.innerHTML = 'Margin needs permission to see your screen. <button>Open System Settings</button>, turn on Margin under Screen Recording, then quit and reopen Margin.';
+    el.querySelector('button').onclick = () => api.openScreenSettings();
+  } else if (status === 'watching') {
+    el.classList.add('watching');
+    el.textContent = 'Following your screen. Nothing leaves your Mac.';
+  } else {
+    el.textContent = 'Starting…';
+  }
+}
+api.onFollowStatus(({ status }) => showFollowStatus(status));
+
+// ---------------------------------------------------------------------------
 // Notices, composer, shortcuts
 // ---------------------------------------------------------------------------
 function showNotice(msg) { const n = $('#notice'); n.textContent = msg; n.classList.remove('hidden'); }
@@ -888,6 +1138,8 @@ $('#composer').addEventListener('submit', (e) => { e.preventDefault(); askQuesti
 $('#stop').addEventListener('click', stop);
 document.addEventListener('keydown', (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); $('#question').focus(); }
+  if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); moveSlide(e.key === 'ArrowLeft' ? -1 : 1); return; }
+  if (e.key === 'Escape' && !$('#slide-viewer').classList.contains('hidden')) { $('#slide-viewer').classList.add('hidden'); return; }
   if (e.key === 'Escape') {
     if (!$('#settings').classList.contains('hidden')) closeSettings();
     else if (state.activeRequest) stop();
