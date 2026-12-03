@@ -1,4 +1,9 @@
-## What's new in 1.2.1
+## What's new in 1.2.2
+
+- **Auto-follow reads the screen more sharply**, so it keeps up with lectures playing in a small window.
+- **Clearer message when macOS blocks your slides folder** (this can happen after updating): it tells you which setting to turn on instead of showing a raw error.
+
+## New in 1.2.1
 
 - **Fixed:** items in the ⋯ menu (Show slides in Finder, New chat, Focus mode, Search, Delete this chat) didn't respond to clicks.
 - **Hide the lecture list on its own:** click the sidebar icon or press ⌘\\. Focus mode (⌘.) no longer shows a label at the top.

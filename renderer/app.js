@@ -204,7 +204,7 @@ document.addEventListener('click', () => $('#ctx-menu').classList.add('hidden'))
 window.addEventListener('blur', () => $('#ctx-menu').classList.add('hidden'));
 
 async function refreshLibrary() {
-  state.library = await api.scanLibrary();
+  try { state.library = await api.scanLibrary(); } catch (e) { showNotice(cleanErr(e)); return; }
   renderSidebar();
 }
 
