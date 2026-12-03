@@ -20,6 +20,13 @@ export class SlideDeck {
 
   get count() { return this.doc?.numPages || 0; }
 
+  // width / height of page n
+  async aspect(n) {
+    if (!this.doc || n < 1 || n > this.count) return 4 / 3;
+    const v = (await this.doc.getPage(n)).getViewport({ scale: 1 });
+    return v.width / v.height;
+  }
+
   close() {
     try { this.doc?.destroy(); } catch { /* ignore */ }
     this.doc = null;

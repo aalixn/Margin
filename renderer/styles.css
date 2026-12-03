@@ -813,3 +813,13 @@ body.focus #slides-panel { margin-right: calc(-1 * var(--slides-w, 214px)); opac
 
 body.focus #topbar { padding-left: 92px; transition: padding .35s ease; }
 #topbar { transition: padding .35s ease; }
+
+/* big slide: fits the panel, arrows on the slide */
+.stage-frame { display: flex; justify-content: center; background: none; box-shadow: none; cursor: default; }
+.stage-frame canvas { width: auto; max-width: 100%; border-radius: 10px; box-shadow: 0 6px 24px var(--shadow); cursor: zoom-in; background: #fff; }
+.stage-arrow { position: absolute; top: 50%; transform: translateY(-50%); width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--line-strong); background: var(--bg-elev); color: var(--text); font-size: 22px; line-height: 30px; text-align: center; cursor: pointer; box-shadow: 0 4px 14px var(--shadow); opacity: .55; transition: opacity .15s, transform .15s; padding: 0; }
+.stage-arrow.prev { left: 6px; }
+.stage-arrow.next { right: 6px; }
+.slides-stage:hover .stage-arrow { opacity: 1; }
+.stage-arrow:hover { transform: translateY(-50%) scale(1.06); }
+.stage-ghost { inset: auto; border-radius: 10px; }

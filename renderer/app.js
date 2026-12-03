@@ -746,6 +746,7 @@ function refreshProgress() {
 // ---------------------------------------------------------------------------
 function toggleFocus(on = !document.body.classList.contains('focus')) {
   document.body.classList.toggle('focus', on);
+  setTimeout(() => applySlidesWidth(Number(localStorage.getItem('slidesWidth')) || 214), 380);
   localStorage.setItem('focus', on ? '1' : '0');
   $('#focus-exit').classList.toggle('hidden', !on);
 }
@@ -1443,7 +1444,11 @@ async function setupSlides() {
 
 // ---------- Resizable slides panel: list → grid → big slide + grid as it gets wider ----------
 const SLIDES_MIN = 200;
-const slidesMax = () => Math.max(SLIDES_MIN, Math.min(980, window.innerWidth - 600));
+// Leave the chat at least ~460px, whatever the left sidebar is doing
+const slidesMax = () => {
+  const side = document.body.classList.contains('focus') ? 0 : ($('#sidebar')?.getBoundingClientRect().width || 272);
+  return Math.max(SLIDES_MIN, Math.min(980, window.innerWidth - side - 460));
+};
 let stageN = null;
 let stageTimer = null;
 function slidesMode(w) { return w < 330 ? 'list' : w < 560 ? 'grid' : 'stage'; }
@@ -1495,7 +1500,12 @@ async function renderStage() {
   stageN = n;
   $('#stage-label').textContent = `Slide ${n} of ${deck.count}`;
   const canvas = $('#stage-canvas');
-  const width = $('#slides-stage').clientWidth;
+  // Fit the slide inside the panel: never taller than ~60% of it, so the controls and some thumbnails stay in view
+  const avail = $('#slides-stage').clientWidth;
+  const maxH = Math.max(160, panel.clientHeight * 0.6);
+  const ratio = await deck.aspect(n);
+  const width = Math.floor(Math.min(avail, maxH * ratio));
+  canvas.style.width = `${width}px`;
   if (canvas._key === `${deck.id}|${n}|${width}`) return;
   canvas._key = `${deck.id}|${n}|${width}`;
   const slideChanged = canvas._n !== n;
@@ -1509,6 +1519,7 @@ async function renderStage() {
     const ghost = document.createElement('img');
     ghost.className = 'stage-ghost';
     ghost.src = canvas.toDataURL();
+    Object.assign(ghost.style, { left: `${canvas.offsetLeft}px`, top: `${canvas.offsetTop}px`, width: `${canvas.offsetWidth}px`, height: `${canvas.offsetHeight}px` });
     frame.appendChild(ghost);
     ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 220, easing: 'ease-out' }).onfinish = () => ghost.remove();
   }
@@ -1541,11 +1552,14 @@ async function renderStage() {
     setTimeout(() => panel.classList.remove('animating'), 320);
   });
   applySlidesWidth(Number(localStorage.getItem('slidesWidth')) || 214);
+  window.addEventListener('resize', () => { $('#stage-canvas')._key = null; }, true);
   window.addEventListener('resize', () => applySlidesWidth($('#slides-panel').getBoundingClientRect().width || Number(localStorage.getItem('slidesWidth')) || 214));
   $('#stage-prev').addEventListener('click', () => moveSlide(-1));
   $('#stage-next').addEventListener('click', () => moveSlide(1));
   $('#stage-open').addEventListener('click', () => stageN && openSlideViewer(stageN, null));
   $('#stage-canvas').addEventListener('click', () => stageN && openSlideViewer(stageN, null));
+  $('#stage-arrow-prev').addEventListener('click', (e) => { e.stopPropagation(); moveSlide(-1); });
+  $('#stage-arrow-next').addEventListener('click', (e) => { e.stopPropagation(); moveSlide(1); });
   $('#stage-ask').addEventListener('click', () => { if (stageN) { api.setSlide(state.ctxId, stageN); $('#question').focus(); } });
 })();
 
@@ -1573,7 +1587,8 @@ $('#slides-btn').addEventListener('click', () => {
 
 function moveSlide(delta) {
   if (state.ctx?.kind !== 'lecture' || !deck.count) return;
-  const n = Math.min(deck.count, Math.max(1, (state.slide || (delta > 0 ? 0 : deck.count + 1)) + delta));
+  const from = state.slide || ($('#slides-panel').dataset.mode === 'stage' ? stageN : null);
+  const n = Math.min(deck.count, Math.max(1, (from || (delta > 0 ? 0 : deck.count + 1)) + delta));
   api.setSlide(state.ctxId, n);
 }
 
