@@ -1402,6 +1402,7 @@ async function setupSlides() {
   $('#slides-btn').classList.toggle('hidden', !isLecture);
   $('#slides-btn').classList.toggle('on', isLecture && state.slidesOpen);
   $('#slides-panel').classList.toggle('hidden', !isLecture || !state.slidesOpen);
+  updateTuck(!isLecture || !state.slidesOpen ? 0 : $('#slides-panel').getBoundingClientRect().width);
   if (!isLecture) { deck.close(); api.stopFollow(); return; }
   if (followOn()) startFollowing(); else api.stopFollow();
   $('#follow-toggle').checked = followOn();
@@ -1445,10 +1446,15 @@ async function setupSlides() {
 // ---------- Resizable slides panel: list → grid → big slide + grid as it gets wider ----------
 const SLIDES_MIN = 200;
 // Leave the chat at least ~460px, whatever the left sidebar is doing
-const slidesMax = () => {
-  const side = document.body.classList.contains('focus') ? 0 : ($('#sidebar')?.getBoundingClientRect().width || 272);
-  return Math.max(SLIDES_MIN, Math.min(980, window.innerWidth - side - 460));
-};
+// The chat keeps at least CHAT_MIN. Past the point where the lecture list would squeeze it,
+// the list tucks away (and comes back when the panel is narrowed again).
+const CHAT_MIN = 400;
+const SIDEBAR_W = 272;
+const slidesMax = () => Math.max(SLIDES_MIN, Math.min(1400, window.innerWidth - CHAT_MIN));
+function updateTuck(w) {
+  const tuck = !document.body.classList.contains('focus') && w > window.innerWidth - SIDEBAR_W - CHAT_MIN;
+  document.body.classList.toggle('side-tucked', tuck);
+}
 let stageN = null;
 let stageTimer = null;
 function slidesMode(w) { return w < 330 ? 'list' : w < 560 ? 'grid' : 'stage'; }
@@ -1476,7 +1482,7 @@ function applySlidesWidth(w, save) {
   const panel = $('#slides-panel');
   w = Math.round(Math.min(slidesMax(), Math.max(SLIDES_MIN, w)));
   const mode = slidesMode(w);
-  const apply = () => { panel.style.width = `${w}px`; panel.dataset.mode = mode; };
+  const apply = () => { panel.style.width = `${w}px`; panel.dataset.mode = mode; updateTuck(panel.classList.contains('hidden') ? 0 : w); };
   const colsBefore = lastCols || gridColumns();
   apply();
   const cols = gridColumns();
@@ -1502,7 +1508,7 @@ async function renderStage() {
   const canvas = $('#stage-canvas');
   // Fit the slide inside the panel: never taller than ~60% of it, so the controls and some thumbnails stay in view
   const avail = $('#slides-stage').clientWidth;
-  const maxH = Math.max(160, panel.clientHeight * 0.6);
+  const maxH = Math.max(160, panel.clientHeight - 150); // leave room for the controls and a peek of the thumbnails
   const ratio = await deck.aspect(n);
   const width = Math.floor(Math.min(avail, maxH * ratio));
   canvas.style.width = `${width}px`;
@@ -1583,6 +1589,7 @@ $('#slides-btn').addEventListener('click', () => {
   state.slidesOpen = !state.slidesOpen;
   localStorage.setItem('slidesOpen', state.slidesOpen ? '1' : '0');
   setupSlides();
+  updateTuck(state.slidesOpen ? $('#slides-panel').getBoundingClientRect().width : 0);
 });
 
 function moveSlide(delta) {
@@ -1679,6 +1686,13 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !$('#search').classList.contains('hidden')) { closeSearch(); return; }
   if (e.key === 'Escape' && !$('#sel-pop').classList.contains('hidden')) { hideSelPop(); return; }
   if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); moveSlide(e.key === 'ArrowLeft' ? -1 : 1); return; }
+  if (!$('#slide-viewer').classList.contains('hidden') && viewerN && !$('#slide-viewer .viewer-bar').classList.contains('image-only') && (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+    e.preventDefault();
+    const d = e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 1;
+    const m = viewerN + d;
+    if (m >= 1 && m <= deck.count) openSlideViewer(m);
+    return;
+  }
   if (e.key === 'Escape' && !$('#slide-viewer').classList.contains('hidden')) { $('#slide-viewer').classList.add('hidden'); return; }
   if (e.key === 'Escape') {
     if (!$('#settings').classList.contains('hidden')) closeSettings();

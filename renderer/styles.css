@@ -823,3 +823,7 @@ body.focus #topbar { padding-left: 92px; transition: padding .35s ease; }
 .slides-stage:hover .stage-arrow { opacity: 1; }
 .stage-arrow:hover { transform: translateY(-50%) scale(1.06); }
 .stage-ghost { inset: auto; border-radius: 10px; }
+
+/* lecture list tucks away when the slides panel needs the room */
+body.side-tucked:not(.focus) #sidebar { margin-left: -272px; opacity: 0; pointer-events: none; }
+body.side-tucked:not(.focus) #topbar { padding-left: 92px; }
