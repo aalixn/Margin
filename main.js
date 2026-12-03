@@ -447,6 +447,7 @@ function registerIpc() {
     const ctx = findContext(id);
     if (!ctx) throw new Error('Lecture not found.');
     store.newChat(id);
+    sendAll('history:changed', { contextId: id, from: _e.sender.id });
     return describeContext(ctx);
   });
   ipcMain.handle('chats:open', async (_e, { id, chatId }) => {

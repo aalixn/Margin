@@ -1,6 +1,8 @@
 ## What's new in 1.5.0
 
 - **Update notices:** Margin tells you when a newer version is out on GitHub.
+- **Check online:** ask Margin to "check online" or "look it up" and it searches the web for that answer, linking its sources.
+- **Follow-ups in the quick-ask bar** carry on the conversation; ⌘N starts a new one.
 
 ## New in 1.4.1
 

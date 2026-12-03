@@ -51,7 +51,6 @@ async function refreshContext() {
   const prev = ctx?.id;
   ctx = await api.quickContext();
   $('#qctx').textContent = ctx ? ctx.label + (ctx.slide ? ` · slide ${ctx.slide}` : '') : 'No lecture open';
-  $('#qin').placeholder = ctx ? 'Ask a question…' : 'Open a lecture in Margin first';
   $('#qin').disabled = !ctx;
   if (ctx?.id !== prev || !pages.length) await loadPages();
   cardNote = ctx ? await api.cardNote(ctx.id).catch(() => null) : null;
@@ -88,6 +87,7 @@ function renderPage() {
 
 function renderFoot() {
   const p = page();
+  $('#qin').placeholder = !ctx ? 'Open a lecture in Margin first' : pages.length ? 'Ask a follow-up…   ⌘N new' : 'Ask a question…';
   const latest = idx === pages.length - 1;
   // Follow-ups only under the newest finished answer
   const fu = $('#qfu');
@@ -260,7 +260,20 @@ $('#qin').addEventListener('keydown', (e) => {
     flipTo(idx + (e.key === 'ArrowLeft' ? -1 : 1));
   }
 });
+// ⌘N: a new conversation (follow-ups otherwise continue the current one, with what was said before)
+async function newConversation() {
+  if (!ctx || active || flipping) return;
+  if (document.body.classList.contains('q-cards')) closeOpenCards();
+  await api.newChat(ctx.id).catch(() => {});
+  pages = [];
+  idx = -1;
+  $('#qbody').classList.add('hidden');
+  $('#qin').value = '';
+  renderFoot();
+  $('#qin').focus();
+}
 document.addEventListener('keydown', (e) => {
+  if (e.metaKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'n') { e.preventDefault(); newConversation(); return; }
   if (e.key === 'Escape') {
     if (document.body.classList.contains('q-cards')) { e.preventDefault(); closeOpenCards(); return; }
     if (active?.syncing) { active = null; $('#qstatus').textContent = ''; renderFoot(); }

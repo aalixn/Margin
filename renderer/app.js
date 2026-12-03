@@ -1301,8 +1301,9 @@ api.onHistoryChanged(async ({ contextId }) => {
   markHasChat(contextId);
   if (contextId !== state.ctxId || state.activeRequest) return;
   const data = await api.openContext(contextId).catch(() => null);
+  const otherChat = data && data.chatId !== state.ctx.chatId; // e.g. ⌘N in the quick-ask bar started a new one
   if (data) { state.ctx.chats = data.chats; state.ctx.chatId = data.chatId; renderChatsBtn(); }
-  if (data && data.history.length > state.history.length) {
+  if (data && (otherChat || data.history.length > state.history.length)) {
     state.history = data.history;
     renderThread();
   }
