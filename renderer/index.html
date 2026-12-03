@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:;" />
+  <title>Margin</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <aside id="sidebar">
+    <div class="sidebar-top drag">
+      <div class="brand no-drag"><span class="brand-mark"></span>Margin</div>
+    </div>
+    <div class="search no-drag">
+      <input id="filter" type="text" placeholder="Find a lecture" spellcheck="false" />
+    </div>
+    <nav id="courses" class="no-drag"></nav>
+    <div class="sidebar-bottom no-drag">
+      <button id="open-settings" class="ghost-btn" title="Settings">
+        <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3 6h8M15 6h2M3 14h2M9 14h8"/><circle cx="13" cy="6" r="2"/><circle cx="7" cy="14" r="2"/></svg>
+        <span>Settings</span>
+      </button>
+      <span id="provider-pill" class="pill"></span>
+    </div>
+  </aside>
+
+  <main id="main">
+    <header id="topbar" class="drag">
+      <div class="lecture-heading no-drag">
+        <div id="crumb" class="crumb"></div>
+        <h1 id="lecture-title"></h1>
+      </div>
+      <div class="top-actions no-drag">
+        <button id="deep-pill" class="deep-pill hidden"></button>
+        <button id="quiz-btn" class="quiz-btn" title="Quiz me on this" disabled>
+          <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M7.5 7.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6"/><circle cx="10" cy="15" r=".6" fill="currentColor"/><circle cx="10" cy="10" r="8"/></svg>
+          Quiz
+        </button>
+        <div id="legend" class="legend" title="Click to turn colour-coding on or off">
+          <span class="dot lec"></span>Lecture
+          <span class="dot add"></span>AI
+        </div>
+        <button id="theme-btn" class="icon-btn theme-btn" title="Theme">
+          <svg class="i-system" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="10" cy="10" r="6.5"/><path d="M10 3.5v13a6.5 6.5 0 0 0 0-13Z" fill="currentColor"/></svg>
+          <svg class="i-light" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="10" cy="10" r="3.5"/><path d="M10 2v2M10 16v2M2 10h2M16 10h2M4.3 4.3l1.4 1.4M14.3 14.3l1.4 1.4M4.3 15.7l1.4-1.4M14.3 5.7l1.4-1.4"/></svg>
+          <svg class="i-dark" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M16 12.5A6.5 6.5 0 0 1 7.5 4a6.5 6.5 0 1 0 8.5 8.5Z"/></svg>
+        </button>
+        <button id="more-btn" class="icon-btn" title="More">
+          <svg viewBox="0 0 20 20" width="16" height="16"><circle cx="4" cy="10" r="1.6" fill="currentColor"/><circle cx="10" cy="10" r="1.6" fill="currentColor"/><circle cx="16" cy="10" r="1.6" fill="currentColor"/></svg>
+        </button>
+        <div id="more-menu" class="menu hidden">
+          <button data-action="reveal">Show slides in Finder</button>
+          <button data-action="clear" class="danger">Clear this conversation</button>
+        </div>
+      </div>
+    </header>
+
+    <section id="thread">
+      <div id="welcome" class="welcome">
+        <div class="welcome-mark"></div>
+        <h2>Pick a lecture to start.</h2>
+        <p>Your slides are the source. Claude fills in the rest.</p>
+      </div>
+    </section>
+
+    <footer id="composer-wrap">
+      <div id="notice" class="notice hidden"></div>
+      <form id="composer">
+        <textarea id="question" rows="1" placeholder="Ask about this lecture…" spellcheck="true" disabled></textarea>
+        <button id="send" type="submit" class="send" title="Ask (Enter)" disabled>
+          <svg viewBox="0 0 20 20" width="16" height="16"><path fill="currentColor" d="M10 3.2 4.3 8.9l1.2 1.2 3.7-3.7V17h1.6V6.4l3.7 3.7 1.2-1.2z"/></svg>
+        </button>
+        <button id="stop" type="button" class="send stop hidden" title="Stop (Esc)">
+          <svg viewBox="0 0 20 20" width="14" height="14"><rect x="5" y="5" width="10" height="10" rx="2" fill="currentColor"/></svg>
+        </button>
+      </form>
+      <div class="hint">Enter to ask · Shift+Enter for a new line · ⌘K to focus</div>
+    </footer>
+  </main>
+
+  <div id="ctx-menu" class="menu ctx hidden"></div>
+  <div id="toasts"></div>
+
+  <div id="settings" class="overlay hidden">
+    <div class="sheet">
+      <h2>Settings</h2>
+
+      <label class="field">
+        <span class="label">University folder</span>
+        <div class="row">
+          <code id="set-folder" class="path"></code>
+          <button id="set-choose" class="btn">Change…</button>
+        </div>
+        <span class="help">One subfolder per course. Lecture PDFs named like "12 - Epigenetics.pdf".</span>
+      </label>
+
+      <div class="field" id="provider-field">
+        <span class="label">Connect Claude with</span>
+        <div class="segmented" id="set-provider">
+          <button data-value="subscription">My Claude subscription</button>
+          <button data-value="apikey">API key</button>
+        </div>
+        <span class="help" id="provider-help"></span>
+      </div>
+
+      <div class="field" id="key-field">
+        <span class="label">Your Anthropic API key</span>
+        <ol class="key-steps">
+          <li>Sign in at the Claude Console (any Claude account works: Free, Pro or Max). <a href="https://platform.claude.com/settings/keys" target="_blank">Open API keys ↗</a></li>
+          <li>Click <strong>Create key</strong>, copy it, and paste it here.</li>
+          <li>Add a few dollars of credit under <a href="https://platform.claude.com/settings/billing" target="_blank">Billing ↗</a> if your account has none. Max plans include monthly API credits.</li>
+        </ol>
+        <div class="row">
+          <input id="set-key" type="password" placeholder="sk-ant-…" spellcheck="false" autocomplete="off" />
+          <button id="set-key-test" class="btn">Save &amp; test</button>
+        </div>
+        <span class="help" id="key-status">Stored encrypted on this Mac. It's only ever sent to Anthropic.</span>
+        <span class="help usage" id="usage-line"></span>
+      </div>
+
+      <label class="field">
+        <span class="label">Model</span>
+        <select id="set-model"></select>
+      </label>
+
+      <div class="field">
+        <span class="label">Answer style</span>
+        <div class="segmented" id="set-style">
+          <button data-value="fast">Fast</button>
+          <button data-value="thoughtful">Thoughtful</button>
+        </div>
+        <span class="help">Fast answers start right away. Thoughtful lets Claude think first: slower, but better for tricky "why" questions.</span>
+      </div>
+
+      <div class="field">
+        <span class="label">Appearance</span>
+        <div class="segmented" id="set-theme">
+          <button data-value="system">Match Mac</button>
+          <button data-value="light">Light</button>
+          <button data-value="dark">Dark</button>
+        </div>
+      </div>
+
+      <div class="field">
+        <span class="label">Answer font</span>
+        <div class="font-grid" id="set-font"></div>
+      </div>
+
+      <div class="field">
+        <span class="label">Text size</span>
+        <div class="segmented" id="set-size">
+          <button data-value="s">Small</button>
+          <button data-value="m">Medium</button>
+          <button data-value="l">Large</button>
+        </div>
+      </div>
+
+      <div class="field">
+        <span class="label">Quick-ask shortcut</span>
+        <div class="row">
+          <button id="set-hotkey" class="hotkey-btn"></button>
+          <button id="set-hotkey-off" class="btn ghost">Turn off</button>
+        </div>
+        <span class="help" id="hotkey-help">Opens a small ask bar on top of anything, even a full-screen lecture video. Click the shortcut, then press the keys you want.</span>
+      </div>
+
+      <label class="field check">
+        <input id="set-colours" type="checkbox" />
+        <span>Colour-code answers by source</span>
+      </label>
+
+      <label class="field check">
+        <input id="set-autodeep" type="checkbox" />
+        <span>Read figures and handwriting of new lectures automatically</span>
+      </label>
+
+      <div class="sheet-actions">
+        <button id="set-close" class="btn primary">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

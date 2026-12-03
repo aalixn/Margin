@@ -1,0 +1,35 @@
+{
+  "appId": "com.aalixn.margin",
+  "productName": "Margin",
+  "asar": false,
+  "directories": { "buildResources": "build", "output": "dist" },
+  "files": [
+    "**/*",
+    "!dist/**",
+    "!scripts/**",
+    "!build/**",
+    "!*.md",
+    "!.git/**",
+    "!.github/**",
+    "!electron-builder.public.json",
+    "!launcher.js",
+    "!node_modules/@anthropic-ai/claude-agent-sdk/**",
+    "!node_modules/@anthropic-ai/claude-agent-sdk-*/**"
+  ],
+  "extraMetadata": { "main": "main.js", "marginEdition": "public" },
+  "artifactName": "Margin-${version}-${arch}.${ext}",
+  "afterPack": "build/adhoc-sign.js",
+  "mac": {
+    "category": "public.app-category.education",
+    "icon": "build/icon.png",
+    "identity": null,
+    "hardenedRuntime": false,
+    "darkModeSupport": true,
+    "target": [
+      { "target": "dmg", "arch": ["arm64", "x64"] },
+      { "target": "zip", "arch": ["arm64", "x64"] }
+    ]
+  },
+  "dmg": { "title": "Margin ${version}" },
+  "publish": null
+}

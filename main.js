@@ -1,0 +1,612 @@
+const { app, BrowserWindow, ipcMain, dialog, shell, nativeTheme, globalShortcut, Notification, screen } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const { Store } = require('./lib/store');
+const { scanLibrary } = require('./lib/library');
+const { extractSlides, slidesAsPromptText, deepSourceFile, readDeep, writeDeep } = require('./lib/slides');
+const ai = require('./lib/ai');
+
+let win;
+let quickWin = null;
+let store;
+const running = new Map(); // requestId -> AbortController
+
+// The public download is built with marginEdition "public": it only connects through each person's own
+// Anthropic API key. Copies built from source ("personal") can also use your own Claude subscription.
+const EDITION = (() => {
+  if (process.env.MARGIN_EDITION) return process.env.MARGIN_EDITION;
+  try { return require(path.join(app.getAppPath(), 'package.json')).marginEdition || 'personal'; } catch { return 'personal'; }
+})();
+
+// Keep each edition's settings, conversations and full reads separate, so the personal app (Margin-solo)
+// and the public download can be installed side by side. The personal edition keeps the original folder.
+if (!process.env.MARGIN_TEST) {
+  app.setPath('userData', path.join(app.getPath('appData'), EDITION === 'public' ? 'Margin Public' : 'Margin'));
+}
+
+const SCOPE_PREFIX = 'scope:';
+const MAX_SCOPE_CHARS = 900000; // roughly 225k tokens — beyond this, ask the student to hide some lectures
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1200,
+    height: 820,
+    minWidth: 760,
+    minHeight: 520,
+    title: 'Margin',
+    titleBarStyle: 'hiddenInset',
+    trafficLightPosition: { x: 16, y: 18 },
+    vibrancy: 'sidebar',
+    visualEffectState: 'active',
+    backgroundColor: '#00000000',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+  win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  win.on('closed', () => { win = null; });
+  win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: 'deny' }; });
+  win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('file://')) { e.preventDefault(); shell.openExternal(url); } });
+}
+
+app.whenReady().then(() => {
+  store = new Store(app.getPath('userData'), EDITION === 'public' ? 'public' : 'personal');
+  nativeTheme.themeSource = store.readSettings().theme;
+  registerIpc();
+  createWindow();
+  registerHotkey();
+  startWatching();
+  setTimeout(warmUp, 1500);
+  setTimeout(checkForNewLectures, 4000);
+  app.on('activate', () => { if (!win || win.isDestroyed()) createWindow(); else win.show(); });
+});
+
+app.on('will-quit', () => globalShortcut.unregisterAll());
+
+app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
+
+function sendAll(channel, payload) {
+  for (const w of BrowserWindow.getAllWindows()) if (!w.webContents.isDestroyed()) w.webContents.send(channel, payload);
+}
+
+// ---------------------------------------------------------------------------
+// Contexts: a single lecture, or a course's exam scope (all lectures not hidden)
+// ---------------------------------------------------------------------------
+function findContext(id) {
+  const settings = store.readSettings();
+  const lib = scanLibrary(settings.universityPath);
+  if (id.startsWith(SCOPE_PREFIX)) {
+    const coursePath = id.slice(SCOPE_PREFIX.length);
+    const course = lib.courses.find((c) => c.path === coursePath);
+    if (!course) return null;
+    const hidden = new Set(settings.hiddenLectures);
+    const lectures = course.lectures.filter((l) => !hidden.has(l.id));
+    return { id, kind: 'scope', course, lectures };
+  }
+  for (const course of lib.courses) {
+    const lecture = [...course.lectures, ...course.other].find((l) => l.id === id);
+    if (lecture) return { id, kind: 'lecture', course, lectures: [lecture] };
+  }
+  return null;
+}
+
+function deepStatus(lecture) {
+  if (deepJobs.active?.id === lecture.id || deepJobs.queue.some((j) => j.id === lecture.id)) return 'running';
+  return readDeep(lecture, store.deepDir) ? 'done' : 'none';
+}
+
+async function buildSources(ctx) {
+  const sources = [];
+  for (const l of ctx.lectures) {
+    const deep = readDeep(l, store.deepDir);
+    let text = deep;
+    if (!text) {
+      try { text = slidesAsPromptText(await extractSlides(l.slidesPath, store.cacheDir)); }
+      catch { text = '(Margin could not read this PDF.)'; }
+    }
+    sources.push({ number: l.number, title: l.title, text, deep: !!deep });
+  }
+  const chars = sources.reduce((n, s) => n + s.text.length, 0);
+  if (chars > MAX_SCOPE_CHARS) {
+    throw new Error(`That's more slides than Claude can hold at once (${ctx.lectures.length} lectures). Hide a few lectures in this course and try again.`);
+  }
+  return sources;
+}
+
+async function systemFor(ctx) {
+  const sources = await buildSources(ctx);
+  return ai.buildSystemPrompt({ course: ctx.course.name, sources, scope: ctx.kind === 'scope' });
+}
+
+function aiOptions() {
+  const s = store.readSettings();
+  return {
+    provider: s.provider,
+    model: s.model,
+    think: s.answerStyle === 'thoughtful',
+    apiKey: s.provider === 'apikey' ? store.apiKey() : undefined,
+    lean: store.edition === 'public',
+    onUsage: recordUsage,
+  };
+}
+
+// Running token count for the month (API key only), shown in Settings so people can see what they're spending
+function recordUsage(u) {
+  const month = new Date().toISOString().slice(0, 7);
+  const prev = store.readSettings().usage;
+  const cur = prev && prev.month === month ? prev : { month, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, requests: 0 };
+  cur.input += u.input_tokens || 0;
+  cur.output += u.output_tokens || 0;
+  cur.cacheRead += u.cache_read_input_tokens || 0;
+  cur.cacheWrite += u.cache_creation_input_tokens || 0;
+  cur.requests += 1;
+  store.saveSettings({ usage: cur });
+  sendAll('usage:changed', cur);
+}
+
+// Keep a Claude process warm so answers start faster (subscription only)
+function warmUp() {
+  const s = store.readSettings();
+  if (s.provider === 'subscription') ai.prewarmSpare(s.answerStyle === 'thoughtful', s.model === 'auto');
+}
+
+async function describeContext(ctx) {
+  const lectures = [];
+  for (const l of ctx.lectures) {
+    let slideCount = null;
+    let lowText = false;
+    try {
+      const s = await extractSlides(l.slidesPath, store.cacheDir);
+      slideCount = s.totalPages;
+      lowText = s.lowText;
+    } catch { /* unreadable PDF: still list it */ }
+    lectures.push({ id: l.id, number: l.number, title: l.title, annotated: !!l.annotatedPath, slideCount, lowText, deep: deepStatus(l) });
+  }
+  return { id: ctx.id, kind: ctx.kind, course: ctx.course.name, lectures, history: store.readHistory(ctx.id) };
+}
+
+// ---------------------------------------------------------------------------
+// Deep reads run one at a time in the background
+// ---------------------------------------------------------------------------
+const deepJobs = { queue: [], active: null };
+
+function queueDeepRead(lecture) {
+  if (deepJobs.active?.id === lecture.id || deepJobs.queue.some((j) => j.id === lecture.id)) return;
+  deepJobs.queue.push({ id: lecture.id, lecture });
+  sendAll('deep:update', { lectureId: lecture.id, status: 'queued' });
+  runDeepQueue();
+}
+
+async function runDeepQueue() {
+  if (deepJobs.active || !deepJobs.queue.length) return;
+  const job = deepJobs.queue.shift();
+  const controller = new AbortController();
+  deepJobs.active = { ...job, controller };
+  const { lecture } = job;
+  const settings = store.readSettings();
+  try {
+    const file = deepSourceFile(lecture);
+    const plain = await extractSlides(lecture.slidesPath, store.cacheDir);
+    const totalPages = plain.totalPages;
+    sendAll('deep:update', { lectureId: lecture.id, status: 'running', progress: 0 });
+    let text = '';
+    let lastSent = 0;
+    await ai.deepRead({
+      ...aiOptions(),
+      pdfBase64: fs.readFileSync(file).toString('base64'),
+      title: lecture.title,
+      signal: controller.signal,
+      onDelta: (t) => {
+        text += t;
+        const done = (text.match(/--- Slide \d+ ---/g) || []).length;
+        const progress = Math.min(0.99, done / Math.max(totalPages, 1));
+        if (progress - lastSent >= 0.02) { lastSent = progress; sendAll('deep:update', { lectureId: lecture.id, status: 'running', progress }); }
+      },
+    }).then((full) => { if (full && full.length > text.length) text = full; });
+    const nums = [...text.matchAll(/--- Slide (\d+) ---/g)].map((x) => parseInt(x[1], 10));
+    if (!nums.length) throw new Error('Claude did not return a readable version of these slides. Try again.');
+    // If the read stopped early (very long decks), fill in the remaining slides with their plain text.
+    const last = Math.max(...nums);
+    if (last < plain.pages.length) {
+      text = text.replace(/\s*$/, '') + '\n\n' + plain.pages.slice(last).map((p, i) => `--- Slide ${last + i + 1} ---\n${p || '(no text)'}\n(text only; figures not read)`).join('\n\n');
+    }
+    writeDeep(lecture, store.deepDir, text.trim());
+    sendAll('deep:update', { lectureId: lecture.id, status: 'done' });
+  } catch (err) {
+    if (process.env.MARGIN_TEST) console.log('deep read failed:', err);
+    const msg = ai.friendlyError(err, settings.provider);
+    sendAll('deep:update', { lectureId: lecture.id, status: msg ? 'error' : 'none', message: msg });
+  } finally {
+    deepJobs.active = null;
+    runDeepQueue();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// IPC
+// ---------------------------------------------------------------------------
+function cleanError(err) {
+  return new Error(String(err?.message || err));
+}
+
+function registerIpc() {
+  ipcMain.handle('settings:get', () => ({ ...store.publicSettings(), models: Object.fromEntries(Object.entries(ai.MODELS).map(([k, v]) => [k, v.label])) }));
+  ipcMain.handle('apikey:test', async (_e, key) => {
+    const apiKey = (key || '').trim() || store.apiKey();
+    if (!apiKey) return { ok: false, message: 'Paste your API key first.' };
+    try {
+      const Anthropic = require('@anthropic-ai/sdk');
+      const client = new Anthropic({ apiKey });
+      await client.messages.create({ model: ai.MODELS.haiku.api, max_tokens: 1, messages: [{ role: 'user', content: 'hi' }] });
+      if (key) store.saveSettings({ apiKey: key });
+      return { ok: true, settings: store.publicSettings() };
+    } catch (err) {
+      return { ok: false, message: ai.friendlyError(err, 'apikey') || 'Could not reach Claude.' };
+    }
+  });
+
+  ipcMain.handle('settings:save', (_e, patch) => {
+    delete patch.provider; // fixed by the edition
+    if ('universityPath' in patch) patch = { ...patch, knownLectures: null };
+    if ('model' in patch) patch = { ...patch, modelChosen: 'v2' };
+    const saved = store.saveSettings(patch);
+    if ('theme' in patch) nativeTheme.themeSource = saved.theme;
+    if ('hotkey' in patch) registerHotkey();
+    if ('provider' in patch || 'answerStyle' in patch || 'model' in patch) warmUp();
+    if ('universityPath' in patch) { startWatching(); checkForNewLectures(); }
+    return saved;
+  });
+
+  ipcMain.handle('settings:chooseFolder', async () => {
+    const r = await dialog.showOpenDialog(win, { title: 'Choose your University folder', properties: ['openDirectory'] });
+    if (r.canceled || !r.filePaths[0]) return null;
+    const saved = store.saveSettings({ universityPath: r.filePaths[0], knownLectures: null });
+    startWatching();
+    checkForNewLectures();
+    return saved;
+  });
+
+  ipcMain.handle('library:scan', () => {
+    const lib = scanLibrary(store.readSettings().universityPath);
+    for (const c of lib.courses) {
+      c.scopeId = SCOPE_PREFIX + c.path;
+      c.scopeHasChat = fs.existsSync(store.historyFile(c.scopeId));
+      for (const l of [...c.lectures, ...c.other]) l.hasChat = fs.existsSync(store.historyFile(l.id));
+    }
+    setImmediate(checkForNewLectures); // fallback for when folder watching misses something
+    return lib;
+  });
+
+  ipcMain.handle('context:open', async (_e, id) => {
+    const ctx = findContext(id);
+    if (!ctx) throw new Error('That lecture could not be found. It may have been moved or renamed.');
+    store.saveSettings({ lastLectureId: id });
+    return describeContext(ctx);
+  });
+
+  ipcMain.handle('context:clear', (_e, id) => { store.clearHistory(id); return true; });
+
+  ipcMain.handle('lecture:reveal', (_e, id) => {
+    const ctx = findContext(id);
+    if (ctx?.kind === 'lecture') shell.showItemInFolder(ctx.lectures[0].slidesPath);
+    else if (ctx) shell.openPath(ctx.course.path);
+  });
+
+  ipcMain.handle('deep:start', (_e, ids) => {
+    for (const id of ids) {
+      const ctx = findContext(id);
+      if (ctx?.kind === 'lecture') queueDeepRead(ctx.lectures[0]);
+    }
+    return true;
+  });
+
+  ipcMain.handle('ask', async (event, { requestId, contextId, question, kind, model: modelOverride, replaceIndex }) => {
+    const ctx = findContext(contextId);
+    if (!ctx) throw new Error('Lecture not found.');
+    let display = question;
+    if (kind === 'plan') {
+      const plan = buildPlanQuestion(ctx);
+      if (!plan) throw new Error('Set an exam date for this course first.');
+      question = plan.question;
+      display = plan.display;
+    }
+    const opts = aiOptions();
+    if (modelOverride && ai.MODELS[modelOverride]) opts.model = modelOverride;
+    const fullHistory = store.readHistory(contextId);
+    // "More detail" re-answers an earlier question with a stronger model, replacing that answer
+    const replacing = Number.isInteger(replaceIndex) && fullHistory[replaceIndex]?.role === 'assistant' && fullHistory[replaceIndex - 1]?.role === 'user';
+    const history = replacing ? fullHistory.slice(0, replaceIndex - 1) : fullHistory;
+    const send = (channel, payload) => { if (!event.sender.isDestroyed()) event.sender.send(channel, { requestId, ...payload }); };
+
+    const controller = new AbortController();
+    running.set(requestId, controller);
+    let answer = '';
+    let usedModel = null;
+    let usedTokens = null;
+    try {
+      const system = await systemFor(ctx);
+      await ai.ask({
+        ...opts,
+        system,
+        history,
+        question,
+        signal: controller.signal,
+        onModel: (mdl) => { usedModel = mdl; send('ask:model', { model: mdl }); },
+        onUsage: (u) => { recordUsage(u); usedTokens = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.output_tokens || 0); },
+        onDelta: (text) => { answer += text; send('ask:delta', { text }); },
+      });
+      send('ask:done', { model: usedModel, tokens: usedTokens });
+    } catch (err) {
+      const msg = ai.friendlyError(err, opts.provider);
+      if (msg) send('ask:error', { message: msg });
+      else send('ask:done', { stopped: true });
+    } finally {
+      running.delete(requestId);
+      if (answer.trim()) {
+        const now = Date.now();
+        const entry = { role: 'assistant', content: answer, ts: now, model: usedModel, ...(usedTokens ? { tokens: usedTokens } : {}) };
+        if (replacing) {
+          const latest = store.readHistory(contextId);
+          latest[replaceIndex] = entry;
+          store.writeHistory(contextId, latest);
+        } else {
+          store.writeHistory(contextId, [...history, { role: 'user', content: display, ts: now }, entry]);
+        }
+        sendAll('history:changed', { contextId, from: event.sender.id });
+      }
+    }
+    return true;
+  });
+
+  ipcMain.handle('ask:stop', (_e, requestId) => { running.get(requestId)?.abort(); return true; });
+
+  ipcMain.handle('quiz', async (_e, { requestId, contextId, count, focus: focusText }) => {
+    const ctx = findContext(contextId);
+    if (!ctx) throw new Error('Lecture not found.');
+    const opts = aiOptions();
+    const controller = new AbortController();
+    running.set(requestId, controller);
+    try {
+      const system = await systemFor(ctx);
+      const history = store.readHistory(contextId);
+      const focus = focusText || (ctx.kind === 'scope' ? 'all of the lectures in scope, spread across them' : 'this lecture');
+      const quiz = await ai.quiz({ ...opts, system, history, count, focus, signal: controller.signal });
+      const now = Date.now();
+      const entry = { role: 'assistant', kind: 'quiz', quiz, answers: [], content: quizSummary(quiz, []), ts: now };
+      const label = focusText ? `Quiz me on this (${count} questions)` : `Quiz me (${count} questions)`;
+      store.writeHistory(contextId, [...history, { role: 'user', kind: 'quiz-request', content: label, ts: now }, entry]);
+      return { quiz, index: history.length + 1 };
+    } catch (err) {
+      const msg = ai.friendlyError(err, opts.provider);
+      throw cleanError(msg || 'Stopped.');
+    } finally {
+      running.delete(requestId);
+    }
+  });
+
+  ipcMain.handle('quick:context', async () => {
+    const id = store.readSettings().lastLectureId;
+    const ctx = id && findContext(id);
+    if (!ctx) return null;
+    const label = ctx.kind === 'scope'
+      ? `${ctx.course.name.split(' - ')[0]} · Exam scope`
+      : `${ctx.lectures[0].number != null ? ctx.lectures[0].number + '. ' : ''}${ctx.lectures[0].title}`;
+    return { id, label };
+  });
+  ipcMain.handle('quick:resize', (_e, height) => {
+    if (!quickWin || quickWin.isDestroyed()) return;
+    const [w] = quickWin.getSize();
+    quickWin.setSize(w, Math.max(60, Math.min(Math.round(height), 560)), false);
+  });
+  ipcMain.handle('quick:hide', () => hideQuick());
+  ipcMain.handle('hotkey:status', () => ({ key: store.readSettings().hotkey, registered: !!currentHotkey }));
+  ipcMain.handle('hotkey:pause', (_e, paused) => {
+    // While recording a new shortcut, let the keys through to the settings window
+    if (paused) { globalShortcut.unregisterAll(); currentHotkey = null; } else registerHotkey();
+  });
+  ipcMain.handle('quick:openMain', () => { hideQuick(true); if (!win || win.isDestroyed()) createWindow(); win.show(); win.focus(); });
+
+  ipcMain.handle('quiz:answer', (_e, { contextId, index, answers }) => {
+    const history = store.readHistory(contextId);
+    const entry = history[index];
+    if (!entry || entry.kind !== 'quiz') return false;
+    entry.answers = answers;
+    entry.content = quizSummary(entry.quiz, answers);
+    store.writeHistory(contextId, history);
+    return true;
+  });
+}
+
+// Plain-text version of a quiz and the student's answers, so later questions have context.
+function quizSummary(quiz, answers) {
+  const letters = 'ABCDEFGH';
+  const lines = quiz.questions.map((q, i) => {
+    const picked = answers[i];
+    const status = picked == null ? 'not answered yet' : picked === q.answer ? 'student got it right' : `student chose ${letters[picked]} (wrong)`;
+    return `Q${i + 1}. ${q.q}\n${q.options.map((o, j) => `   ${letters[j]}. ${o}`).join('\n')}\n   Correct: ${letters[q.answer]} — ${status}`;
+  });
+  return `[I gave the student a quiz: "${quiz.title}"]\n${lines.join('\n')}`;
+}
+
+// ---------------------------------------------------------------------------
+// Quick ask: a floating bar on a global hotkey, over whatever you're watching
+// ---------------------------------------------------------------------------
+let quickReturnToOtherApp = false;
+
+function createQuickWindow() {
+  quickWin = new BrowserWindow({
+    width: 680,
+    height: 84,
+    show: false,
+    frame: false,
+    resizable: false,
+    movable: true,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    hasShadow: true,
+    transparent: true,
+    backgroundColor: '#00000000',
+    vibrancy: 'popover',
+    visualEffectState: 'active',
+    roundedCorners: true,
+    type: process.platform === 'darwin' ? 'panel' : undefined,
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: false },
+  });
+  quickWin.setAlwaysOnTop(true, 'floating');
+  quickWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
+  quickWin.loadFile(path.join(__dirname, 'renderer', 'quick.html'));
+  quickWin.on('blur', () => { /* stays open until Esc or the hotkey, so you can click back to the video */ });
+  quickWin.on('closed', () => { quickWin = null; });
+}
+
+function showQuick() {
+  if (!quickWin || quickWin.isDestroyed()) createQuickWindow();
+  const focused = BrowserWindow.getFocusedWindow();
+  quickReturnToOtherApp = !focused; // Margin wasn't in front: give focus back to the video when done
+  const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+  const { x, y, width, height } = display.workArea;
+  const [w] = quickWin.getSize();
+  quickWin.setPosition(Math.round(x + (width - w) / 2), Math.round(y + height * 0.14));
+  const reveal = () => { quickWin.show(); quickWin.focus(); quickWin.webContents.send('quick:shown'); };
+  if (quickWin.webContents.isLoading()) quickWin.webContents.once('did-finish-load', reveal); else reveal();
+}
+
+function hideQuick(keepFocus) {
+  if (!quickWin || quickWin.isDestroyed() || !quickWin.isVisible()) return;
+  quickWin.hide();
+  if (!keepFocus && quickReturnToOtherApp && process.platform === 'darwin') app.hide();
+}
+
+let currentHotkey = null;
+function registerHotkey() {
+  if (currentHotkey) { try { globalShortcut.unregister(currentHotkey); } catch { /* ignore */ } currentHotkey = null; }
+  const key = store.readSettings().hotkey;
+  if (!key || key === 'off') return;
+  let ok = false;
+  try { ok = globalShortcut.register(key, () => {
+    if (quickWin && !quickWin.isDestroyed() && quickWin.isVisible()) hideQuick();
+    else showQuick();
+  }); } catch { ok = false; }
+  if (ok) currentHotkey = key;
+  return ok;
+}
+
+// ---------------------------------------------------------------------------
+// New slides: watch the University folder and notice lectures that weren't there before
+// ---------------------------------------------------------------------------
+let watcher = null;
+let watchTimer = null;
+
+function startWatching() {
+  try { watcher?.close(); } catch { /* ignore */ }
+  watcher = null;
+  const root = store.readSettings().universityPath;
+  if (!root || !fs.existsSync(root)) return;
+  try {
+    watcher = fs.watch(root, { recursive: true }, (_type, name) => {
+      if (name && !/\.pdf$/i.test(name)) return;
+      clearTimeout(watchTimer);
+      // Wait for iCloud / downloads to finish writing the file
+      watchTimer = setTimeout(() => { sendAll('library:changed', {}); checkForNewLectures(); }, 5000);
+    });
+  } catch { /* watching isn't available; new slides are still picked up when the window is focused */ }
+}
+
+function allLectureIds(lib) {
+  const items = [];
+  for (const c of lib.courses) {
+    for (const l of c.lectures) items.push({ id: l.id, number: l.number, title: l.title, course: c.name, lecture: l, numbered: true });
+    for (const l of c.other) items.push({ id: l.id, number: null, title: l.title, course: c.name, lecture: l, numbered: false });
+  }
+  return items;
+}
+
+function checkForNewLectures() {
+  const settings = store.readSettings();
+  const lib = scanLibrary(settings.universityPath);
+  if (!lib.courses?.length) return;
+  const items = allLectureIds(lib);
+  if (!settings.knownLectures) { // first look at this folder: everything already there counts as known
+    store.saveSettings({ knownLectures: items.map((i) => i.id) });
+    return;
+  }
+  const known = new Set(settings.knownLectures);
+  const fresh = items.filter((i) => !known.has(i.id));
+  if (!fresh.length) return;
+  store.saveSettings({ knownLectures: [...known, ...fresh.map((i) => i.id)] });
+  const autoRead = settings.autoDeep;
+  if (autoRead) fresh.filter((i) => i.numbered).forEach((i) => queueDeepRead(i.lecture));
+  sendAll('library:new', { items: fresh.map(({ id, number, title, course, numbered }) => ({ id, number, title, course, numbered })), autoRead });
+  const focused = BrowserWindow.getFocusedWindow();
+  if (!focused && Notification.isSupported()) {
+    const first = fresh[0];
+    const n = new Notification({
+      title: fresh.length === 1 ? 'New lecture in Margin' : `${fresh.length} new lectures in Margin`,
+      body: `${first.number != null ? first.number + '. ' : ''}${first.title} · ${first.course.split(' - ')[0]}${autoRead ? ' — reading figures now' : ''}`,
+      silent: true,
+    });
+    n.on('click', () => { if (!win || win.isDestroyed()) createWindow(); win.show(); win.focus(); win.webContents.send('open-context', first.id); });
+    n.show();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Exam countdown: today's study plan
+// ---------------------------------------------------------------------------
+function daysUntil(dateStr) {
+  const [y, mo, d] = dateStr.split('-').map(Number);
+  const exam = new Date(y, mo - 1, d);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  return Math.round((exam - today) / 86400000);
+}
+
+function quizStats(history) {
+  return history
+    .filter((m) => m.kind === 'quiz' && Array.isArray(m.answers) && m.answers.some((a) => a != null))
+    .map((m) => {
+      const answered = m.answers.filter((a) => a != null).length;
+      const right = m.quiz.questions.filter((q, i) => m.answers[i] === q.answer).length;
+      const missed = m.quiz.questions.filter((q, i) => m.answers[i] != null && m.answers[i] !== q.answer).map((q) => q.q);
+      return { right, answered, missed, when: m.ts ? new Date(m.ts).toLocaleDateString('en-CA', { month: 'short', day: 'numeric' }) : '' };
+    });
+}
+
+function buildPlanQuestion(ctx) {
+  if (ctx.kind !== 'scope') return null;
+  const exam = store.readSettings().exams[ctx.course.path];
+  if (!exam?.date) return null;
+  const days = daysUntil(exam.date);
+  const name = exam.name || 'exam';
+  const examDate = new Date(exam.date + 'T12:00:00').toLocaleDateString('en-CA', { weekday: 'long', month: 'long', day: 'numeric' });
+  const today = new Date().toLocaleDateString('en-CA', { weekday: 'long', month: 'long', day: 'numeric' });
+
+  const lines = ctx.lectures.map((l) => {
+    const h = store.readHistory(l.id);
+    const asked = h.filter((m) => m.role === 'user' && !m.kind).length;
+    const quizzes = quizStats(h);
+    const quizText = quizzes.length ? quizzes.map((q) => `${q.right}/${q.answered}${q.when ? ' on ' + q.when : ''}`).join(', ') : 'none yet';
+    const missed = quizzes.flatMap((q) => q.missed).slice(-4);
+    return `- ${l.number != null ? l.number + '. ' : ''}${l.title}: ${readDeep(l, store.deepDir) ? 'fully read' : 'text only'}; questions I've asked: ${asked}; quiz scores: ${quizText}${missed.length ? `; recently missed: ${missed.map((x) => `"${x}"`).join(' ')}` : ''}`;
+  });
+  const scopeQuizzes = quizStats(store.readHistory(ctx.id));
+  const scopeMissed = scopeQuizzes.flatMap((q) => q.missed).slice(-6);
+
+  const question = `Today is ${today}. My ${name} is on ${examDate}, ${days === 0 ? 'which is today' : days === 1 ? 'which is tomorrow' : `${days} days from now`}.
+
+Here is where I stand on each lecture in scope:
+${lines.join('\n')}
+Quizzes across the whole scope: ${scopeQuizzes.length ? scopeQuizzes.map((q) => `${q.right}/${q.answered}`).join(', ') : 'none yet'}${scopeMissed.length ? `; recently missed: ${scopeMissed.map((x) => `"${x}"`).join(' ')}` : ''}
+
+Make me a practical study plan for today: which lectures and topics to focus on, in what order, and roughly how long each, prioritising what I haven't studied yet and what my quiz results show I'm weak on. Then give a short day-by-day outline for the remaining days until the exam (keep the last day for light review). Keep it concise and realistic. Your plan and advice go in <add> tags; when you describe what a lecture covers, use <lec> tags.`;
+  const display = days > 0 ? `Today's study plan (${days} day${days === 1 ? '' : 's'} until ${name})` : `Today's study plan (${name} is today)`;
+  return { question, display };
+}
+
+if (process.env.MARGIN_TEST) global.marginTest = { showQuick, checkForNewLectures };

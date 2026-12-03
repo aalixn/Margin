@@ -1,0 +1,62 @@
+{
+  "name": "margin",
+  "version": "1.0.1",
+  "description": "Ask questions about your lecture slides \u2014 slides first, Claude second.",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "install-app": "bash scripts/install-app.sh",
+    "dist:public": "electron-builder --config electron-builder.public.json --mac --publish never"
+  },
+  "author": "aalixn",
+  "license": "MIT",
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "^0.3.334",
+    "@anthropic-ai/sdk": "^1.16.0",
+    "dompurify": "^3.5.1",
+    "marked": "^18.4.0",
+    "unpdf": "^2.2.3"
+  },
+  "devDependencies": {
+    "electron": "^45.6.0",
+    "electron-builder": "^26.18.0"
+  },
+  "private": true,
+  "productName": "Margin",
+  "build": {
+    "appId": "com.aalixn.margin",
+    "productName": "Margin",
+    "asar": false,
+    "directories": {
+      "buildResources": "build",
+      "output": "dist"
+    },
+    "files": [
+      "**/*",
+      "!dist/**",
+      "!scripts/**",
+      "!build/**",
+      "!*.md",
+      "!.git/**"
+    ],
+    "extraMetadata": {
+      "main": "launcher.js"
+    },
+    "mac": {
+      "category": "public.app-category.education",
+      "icon": "build/icon.png",
+      "target": [
+        "dir"
+      ],
+      "darkModeSupport": true,
+      "extendInfo": {
+        "NSUserNotificationAlertStyle": "banner"
+      }
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/aalixn/Margin"
+  },
+  "homepage": "https://github.com/aalixn/Margin"
+}

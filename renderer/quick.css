@@ -1,0 +1,27 @@
+/* The floating quick-ask bar */
+body.quick { display: block; background: transparent; overflow: hidden; padding: 0; }
+#panel {
+  margin: 0;
+  background: color-mix(in srgb, var(--bg-elev) 94%, transparent);
+  border: 1px solid var(--line-strong);
+  border-radius: 16px;
+  overflow: hidden;
+}
+.qrow { display: flex; align-items: center; gap: 12px; padding: 0 16px; height: 62px; -webkit-app-region: drag; }
+.qrow > * { -webkit-app-region: no-drag; }
+.qmark { width: 9px; height: 16px; border-left: 2px solid var(--text-dim); border-right: 2px solid var(--ai); border-radius: 1px; flex-shrink: 0; -webkit-app-region: drag; }
+#qin { flex: 1; min-width: 0; background: none; border: 0; outline: none; color: var(--text); font: inherit; font-size: 18px; }
+#qin::placeholder { color: var(--text-faint); }
+.qctx {
+  max-width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  font-size: 11.5px; color: var(--text-dim); background: rgba(var(--fg-rgb), .05); border: 1px solid var(--line); border-radius: 99px; padding: 4px 10px;
+}
+.qctx:hover { color: var(--text); border-color: var(--accent); }
+.kbd { font-size: 10.5px; color: var(--text-faint); border: 1px solid var(--line-strong); border-radius: 5px; padding: 1px 5px; flex-shrink: 0; }
+#qbody { border-top: 1px solid var(--line); padding: 14px 20px 10px; max-height: 470px; overflow-y: auto; }
+.qq { font-size: 12.5px; color: var(--text-faint); margin-bottom: 8px; }
+#qans { font-size: calc(var(--answer-size, 16.5px) - 1px); }
+#qans .thinking { padding: 2px 0 6px; }
+.qfoot { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; font-size: 11.5px; color: var(--text-faint); }
+.qfoot button { background: none; border: 0; color: var(--accent); font-size: 11.5px; padding: 4px 0; }
+.qfoot button:hover { text-decoration: underline; }

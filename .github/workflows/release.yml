@@ -1,0 +1,44 @@
+# Builds the public (API-key) edition of Margin for Apple Silicon and Intel Macs and attaches
+# the installers to a GitHub Release. Runs when a version tag like v1.0.0 is pushed (publishing a
+# release on GitHub does this), or by hand from the Actions tab for an existing release tag.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to attach the installers to (e.g. v1.0.0)'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build installers (public edition)
+        run: npx electron-builder --config electron-builder.public.json --mac --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.tag || github.ref_name }}
+          files: |
+            dist/*.dmg
+            dist/*.zip
+          body_path: .github/release-notes.md

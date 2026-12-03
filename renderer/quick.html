@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:;" />
+  <title>Margin quick ask</title>
+  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="quick.css" />
+</head>
+<body class="quick">
+  <div id="panel">
+    <div class="qrow">
+      <span class="qmark"></span>
+      <input id="qin" type="text" placeholder="Ask a question…" spellcheck="true" autocomplete="off" />
+      <button id="qctx" class="qctx" title="Open in Margin"></button>
+      <span class="kbd">esc</span>
+    </div>
+    <div id="qbody" class="hidden">
+      <div id="qq" class="qq"></div>
+      <div id="qans" class="a"></div>
+      <div class="qfoot">
+        <span id="qstatus"></span>
+        <button id="qopen">Open in Margin</button>
+      </div>
+    </div>
+  </div>
+  <script type="module" src="quick.js"></script>
+</body>
+</html>
