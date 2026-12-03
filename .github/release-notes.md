@@ -1,3 +1,16 @@
+## What's new in 1.2.0
+
+- **Shorter answers first:** about a minute of reading. **More detail** gives the full answer with a stronger model.
+- **Chats per lecture:** ⌘N starts a fresh chat; earlier ones stay in the **Chat ▾** menu.
+- **Search everything (⌘⇧F):** every chat and every slide, across all your courses.
+- **Show me where:** jump from an answer to the slides it came from, or click any lecture sentence.
+- **Highlight to ask:** select part of an answer to ask about it, simplify it, or quiz yourself on it.
+- **A Quiz tab:** one question at a time, an "I don't know" option, past scores, and a retry of what you missed.
+- **A better slides panel:** drag it wider for a grid or a big view of the current slide; close it with ×.
+- **Study progress rings** beside each lecture, **Read aloud** with your Mac's voices, and **Focus mode** (⌘.).
+- **A simpler layout** with smoother animations.
+- **Easier on your battery:** auto-follow slows down when nothing changes and pauses when your Mac is locked.
+
 ## Download
 
 - **Apple Silicon Macs (M1 and newer):** `Margin-…-arm64.dmg`
