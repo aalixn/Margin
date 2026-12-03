@@ -93,7 +93,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .course-code { font-size: 11px; color: var(--text-faint); letter-spacing: 0.04em; }
 .chev { margin-left: auto; color: var(--text-faint); transition: transform .2s; font-size: 10px; }
 .course.collapsed .chev { transform: rotate(-90deg); }
-.course.collapsed .lecture-list { display: none; }
+.course.collapsed .lecture-list { max-height: 0 !important; opacity: 0; }
 .lecture-list { list-style: none; margin: 2px 0 0; padding: 0; }
 .lecture {
   display: flex; gap: 10px; align-items: baseline; padding: 6px 8px; border-radius: 7px; cursor: pointer;
@@ -714,3 +714,33 @@ body[data-size="l"] { --answer-size: 18.5px; }
 .qz-review .mark { min-width: 10px; }
 .qz-review.no .mark:not(:empty) { }
 .qz-picked.idk { color: var(--text-dim); }
+
+/* ---------- Simpler top bar ---------- */
+.view-tabs button .caret { display: none; font-size: 9px; opacity: .55; margin-left: -2px; }
+.view-tabs button.on .caret { display: inline; }
+#slides-btn .slides-label { display: none; }
+#slides-btn { padding: 6px 9px; }
+.deep-pill:not(.busy) { display: none; }
+.theme-btn.hidden { display: none; }
+.menu-sep { height: 1px; background: var(--line); margin: 4px 6px; }
+.menu-theme { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 10px; font-size: 13px; }
+.menu-theme .seg { display: inline-flex; border: 1px solid var(--line-strong); border-radius: 7px; overflow: hidden; }
+.menu .menu-theme .seg button { width: auto; padding: 3px 8px; font-size: 11.5px; border-radius: 0; color: var(--text-dim); }
+.menu .menu-theme .seg button + button { border-left: 1px solid var(--line-strong); }
+.menu .menu-theme .seg button.on { background: var(--accent-soft); color: var(--text); font-weight: 600; }
+.menu button[hidden] { display: none; }
+/* legend lives in the hint line under the composer */
+.hint { display: flex; align-items: center; justify-content: center; gap: 14px; }
+.hint .legend { border: 0; padding: 0; background: none; font-size: inherit; gap: 4px; cursor: pointer; }
+.hint .legend .dot { width: 7px; height: 7px; }
+.hint .legend .dot.add { margin-left: 8px; }
+
+/* ---------- Motion ---------- */
+.lecture-list { overflow: hidden; max-height: 2000px; transition: max-height .32s ease, opacity .25s ease; }
+#thread:not(.hidden), #quiz-view:not(.hidden) { animation: viewIn .28s ease both; }
+@keyframes viewIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.menu:not(.hidden) { animation: menuIn .16s ease both; transform-origin: top; }
+@keyframes menuIn { from { opacity: 0; transform: scale(.97) translateY(-4px); } to { opacity: 1; transform: none; } }
+.turn-actions { animation: actionsIn .35s ease both; }
+@keyframes actionsIn { from { opacity: 0; transform: translateY(4px); } }
+.view-tabs button { transition: background .2s, color .2s; }

@@ -17,6 +17,7 @@ const state = {
   slide: null,        // the slide you're looking at in the current lecture (1-based), or null
   slidesOpen: localStorage.getItem('slidesOpen') !== '0',
   collapsed: new Set(JSON.parse(localStorage.getItem('collapsed') || '[]')),
+  expanded: new Set(), // other courses you opened this session (the open lecture's course is always shown)
   showHidden: new Set(), // courses where hidden lectures are temporarily shown
 };
 
@@ -94,14 +95,18 @@ function renderSidebar() {
     const inScope = course.lectures.filter((l) => !hiddenSet.has(l.id)).length;
 
     const wrap = document.createElement('div');
-    wrap.className = 'course' + (state.collapsed.has(course.name) && !filter ? ' collapsed' : '');
+    const isOpen = state.ctxId && (course.scopeId === state.ctxId || [...course.lectures, ...course.other].some((l) => l.id === state.ctxId));
+    const shut = state.collapsed.has(course.name) || (state.ctxId && !isOpen && !state.expanded.has(course.name));
+    wrap.className = 'course' + (shut && !filter ? ' collapsed' : '');
     const head = document.createElement('button');
     head.className = 'course-head';
     head.innerHTML = `<span class="course-name"></span><span class="course-code"></span><span class="chev">▾</span>`;
     head.querySelector('.course-name').textContent = title;
     head.querySelector('.course-code').textContent = code;
     head.onclick = () => {
-      state.collapsed.has(course.name) ? state.collapsed.delete(course.name) : state.collapsed.add(course.name);
+      const opening = wrap.classList.contains('collapsed');
+      if (opening) { state.collapsed.delete(course.name); state.expanded.add(course.name); }
+      else { state.collapsed.add(course.name); state.expanded.delete(course.name); }
       localStorage.setItem('collapsed', JSON.stringify([...state.collapsed]));
       wrap.classList.toggle('collapsed');
     };
@@ -225,7 +230,9 @@ async function openContext(id) {
   state.ctxId = id;
   state.ctx = data;
   state.history = data.history;
+  const prevCourse = state.ctx?.course;
   document.querySelectorAll('.lecture').forEach((el) => el.classList.toggle('active', el.dataset.id === id));
+  if (prevCourse !== data.course) renderSidebar();
   const { title, code } = splitCourse(data.course);
   $('#crumb').textContent = [title, code].filter(Boolean).join(' · ');
   if (isScope()) {
@@ -444,7 +451,7 @@ function renderIntro(inner) {
   const chips = document.createElement('div');
   chips.className = 'chips';
   chips.appendChild(chip(`Quiz me · ${QUIZ_COUNT[state.ctx.kind]} questions`, () => startQuiz(), 'chip-quiz'));
-  for (const s of isScope() ? SCOPE_SUGGESTIONS : LECTURE_SUGGESTIONS) chips.appendChild(chip(s, () => askQuestion(s)));
+  for (const s of (isScope() ? SCOPE_SUGGESTIONS : LECTURE_SUGGESTIONS).slice(0, 3)) chips.appendChild(chip(s, () => askQuestion(s)));
   intro.appendChild(chips);
   inner.appendChild(intro);
 }
@@ -787,10 +794,9 @@ function setView(view) {
   $('#thread').classList.toggle('hidden', quiz);
   $('#composer-wrap').classList.toggle('hidden', quiz);
   $('#quiz-view').classList.toggle('hidden', !quiz);
-  $('#chats-btn').classList.toggle('dim', quiz);
   if (quiz) renderQuizView();
 }
-document.querySelectorAll('#view-tabs button').forEach((b) => b.addEventListener('click', () => { if (state.ctxId) setView(b.dataset.view); }));
+document.querySelectorAll('#view-tabs button[data-view="quiz"]').forEach((b) => b.addEventListener('click', () => { if (state.ctxId) setView('quiz'); }));
 
 async function refreshQuizBadge() {
   if (!state.ctxId) return;
@@ -1431,13 +1437,25 @@ $('#theme-btn').addEventListener('click', () => {
   const order = ['system', 'light', 'dark'];
   setTheme(order[(order.indexOf(state.settings.theme) + 1) % order.length]);
 });
-$('#more-btn').addEventListener('click', (e) => { e.stopPropagation(); $('#more-menu').classList.toggle('hidden'); });
+function paintMenuTheme() { document.querySelectorAll('#more-menu [data-theme]').forEach((b) => b.classList.toggle('on', b.dataset.theme === state.settings.theme)); }
+$('#more-btn').addEventListener('click', (e) => {
+  e.stopPropagation();
+  paintMenuTheme();
+  const pill = $('#deep-pill');
+  const deepItem = $('#menu-deep');
+  deepItem.hidden = !state.ctx || pill.classList.contains('hidden') || !pill.classList.contains('todo');
+  deepItem.textContent = state.ctx?.kind === 'scope' ? 'Read figures & handwriting for the rest' : 'Read figures & handwriting';
+  $('#more-menu').classList.toggle('hidden');
+});
 document.addEventListener('click', () => $('#more-menu').classList.add('hidden'));
 $('#more-menu').addEventListener('click', async (e) => {
+  const t = e.target.closest?.('[data-theme]');
+  if (t) { e.stopPropagation(); await setTheme(t.dataset.theme); paintMenuTheme(); return; }
   const action = e.target.dataset.action;
   if (!action || !state.ctxId) return;
   if (action === 'reveal') api.revealLecture(state.ctxId);
   if (action === 'new') newChat();
+  if (action === 'deep') $('#deep-pill').click();
   if (action === 'search') openSearch();
   if (action === 'clear') deleteChat(state.ctx?.chatId);
 });
@@ -1451,12 +1469,10 @@ function toast(message) {
 
 function renderChatsBtn() {
   const btn = $('#chats-btn');
-  btn.classList.toggle('hidden', !state.ctxId);
   if (!state.ctxId) return;
   const chats = state.ctx?.chats || [];
   const cur = chats.find((c) => c.id === state.ctx.chatId);
-  $('#chats-label').textContent = cur ? cur.title : chats.length ? 'New chat' : 'Chat';
-  btn.title = `${chats.length} chat${chats.length === 1 ? '' : 's'} for this lecture · ⌘N for a new chat`;
+  btn.title = `${cur ? 'Chat: ' + cur.title : 'New chat'} · click for this lecture’s ${chats.length} chat${chats.length === 1 ? '' : 's'} · ⌘N for a new one`;
 }
 
 function noteChatActivity(question) {
@@ -1522,6 +1538,8 @@ function relTime(ts) {
 
 $('#chats-btn').addEventListener('click', (e) => {
   e.stopPropagation();
+  if (!state.ctxId) return;
+  if (state.view !== 'chat') { setView('chat'); return; } // first click switches to Chat, the next opens the list
   const menu = $('#chats-menu');
   if (!menu.classList.contains('hidden')) { menu.classList.add('hidden'); return; }
   menu.innerHTML = '';
@@ -1551,7 +1569,8 @@ $('#chats-btn').addEventListener('click', (e) => {
   }
   const r = $('#chats-btn').getBoundingClientRect();
   menu.style.top = `${r.bottom + 6}px`;
-  menu.style.right = `${Math.max(12, window.innerWidth - r.right)}px`;
+  menu.style.right = 'auto';
+  menu.style.left = `${Math.max(12, Math.min(r.left, window.innerWidth - 392))}px`;
   menu.classList.remove('hidden');
 });
 document.addEventListener('click', (e) => { if (!e.target.closest?.('#chats-menu')) $('#chats-menu').classList.add('hidden'); });
