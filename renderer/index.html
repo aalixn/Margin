@@ -87,14 +87,27 @@
     </footer>
     </div>
     <aside id="slides-panel" class="hidden">
+      <div id="slides-resizer" class="slides-resizer" title="Drag to resize · double-click to switch between narrow and wide"></div>
       <div class="slides-head">
         <span class="slides-title">Slides</span>
         <label class="follow-toggle" title="Watch your screen and move to the slide you're looking at. Runs entirely on this Mac.">
           <input id="follow-toggle" type="checkbox" />
           <span>Auto-follow</span>
         </label>
+        <button id="slides-close" class="slides-close" title="Close the slides (the slides icon in the top bar brings them back)">×</button>
       </div>
       <div id="follow-status" class="follow-status hidden"></div>
+      <div id="slides-stage" class="slides-stage">
+        <div class="stage-frame"><canvas id="stage-canvas"></canvas></div>
+        <div class="stage-bar">
+          <button id="stage-prev" class="stage-nav" title="Previous slide (⌥←)">←</button>
+          <span id="stage-label"></span>
+          <button id="stage-next" class="stage-nav" title="Next slide (⌥→)">→</button>
+          <span class="sep"></span>
+          <button id="stage-open" class="stage-btn" title="Open it large">Enlarge</button>
+          <button id="stage-ask" class="stage-btn primary">Ask about this slide</button>
+        </div>
+      </div>
       <div id="slides-list" class="slides-list"></div>
     </aside>
     </div>

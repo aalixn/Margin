@@ -1285,7 +1285,7 @@ async function setupSlides() {
       thumbObserver.unobserve(el);
       const n = Number(el.dataset.n);
       const canvas = el.querySelector('canvas');
-      deck.render(n, canvas, 186).then(() => { deck.thumbs.set(n, canvas); if (n === state.slide) renderAttachments(); }).catch(() => {});
+      deck.render(n, canvas, 300).then(() => { deck.thumbs.set(n, canvas); if (n === state.slide) renderAttachments(); }).catch(() => {});
     }
   }, { root: list, rootMargin: '400px' });
   for (let n = 1; n <= deck.count; n++) {
@@ -1301,7 +1301,76 @@ async function setupSlides() {
     thumbObserver.observe(el);
   }
   scrollToSlide(state.slide);
+  renderStage();
 }
+
+// ---------- Resizable slides panel: list → grid → big slide + grid as it gets wider ----------
+const SLIDES_MIN = 200;
+const slidesMax = () => Math.max(SLIDES_MIN, Math.min(980, window.innerWidth - 600));
+let stageN = null;
+let stageTimer = null;
+function slidesMode(w) { return w < 330 ? 'list' : w < 560 ? 'grid' : 'stage'; }
+function applySlidesWidth(w, save) {
+  const panel = $('#slides-panel');
+  w = Math.round(Math.min(slidesMax(), Math.max(SLIDES_MIN, w)));
+  panel.style.width = `${w}px`;
+  const mode = slidesMode(w);
+  const changed = panel.dataset.mode !== mode;
+  panel.dataset.mode = mode;
+  if (save) localStorage.setItem('slidesWidth', String(w));
+  if (mode === 'stage') { clearTimeout(stageTimer); stageTimer = setTimeout(renderStage, changed ? 0 : 120); }
+  return w;
+}
+async function renderStage() {
+  const panel = $('#slides-panel');
+  if (panel.dataset.mode !== 'stage' || panel.classList.contains('hidden') || !deck.count) return;
+  const n = Math.min(deck.count, Math.max(1, state.slide || stageN || 1));
+  stageN = n;
+  $('#stage-label').textContent = `Slide ${n} of ${deck.count}`;
+  const canvas = $('#stage-canvas');
+  const width = $('#slides-stage').clientWidth;
+  if (canvas._key === `${deck.id}|${n}|${width}`) return;
+  canvas._key = `${deck.id}|${n}|${width}`;
+  const off = document.createElement('canvas');
+  await deck.render(n, off, width).catch(() => {});
+  if (canvas._key !== `${deck.id}|${n}|${width}`) return;
+  canvas.width = off.width; canvas.height = off.height; canvas.style.aspectRatio = off.style.aspectRatio;
+  canvas.getContext('2d').drawImage(off, 0, 0);
+  $('#slides-stage').classList.remove('fresh'); void $('#slides-stage').offsetWidth; $('#slides-stage').classList.add('fresh');
+}
+(() => {
+  const handle = $('#slides-resizer');
+  let startX = 0, startW = 0;
+  const move = (e) => applySlidesWidth(startW + (startX - e.clientX));
+  const up = () => {
+    document.removeEventListener('mousemove', move);
+    document.removeEventListener('mouseup', up);
+    document.body.classList.remove('resizing');
+    applySlidesWidth($('#slides-panel').getBoundingClientRect().width, true);
+  };
+  handle.addEventListener('mousedown', (e) => {
+    e.preventDefault();
+    startX = e.clientX;
+    startW = $('#slides-panel').getBoundingClientRect().width;
+    document.body.classList.add('resizing');
+    document.addEventListener('mousemove', move);
+    document.addEventListener('mouseup', up);
+  });
+  handle.addEventListener('dblclick', () => {
+    const w = $('#slides-panel').getBoundingClientRect().width;
+    const panel = $('#slides-panel');
+    panel.classList.add('animating');
+    applySlidesWidth(w < 400 ? Math.min(640, slidesMax()) : 214, true);
+    setTimeout(() => panel.classList.remove('animating'), 320);
+  });
+  applySlidesWidth(Number(localStorage.getItem('slidesWidth')) || 214);
+  window.addEventListener('resize', () => applySlidesWidth($('#slides-panel').getBoundingClientRect().width || Number(localStorage.getItem('slidesWidth')) || 214));
+  $('#stage-prev').addEventListener('click', () => moveSlide(-1));
+  $('#stage-next').addEventListener('click', () => moveSlide(1));
+  $('#stage-open').addEventListener('click', () => stageN && openSlideViewer(stageN, null));
+  $('#stage-canvas').addEventListener('click', () => stageN && openSlideViewer(stageN, null));
+  $('#stage-ask').addEventListener('click', () => { if (stageN) { api.setSlide(state.ctxId, stageN); $('#question').focus(); } });
+})();
 
 function scrollToSlide(n) {
   if (!n) return;
@@ -1315,8 +1384,10 @@ api.onSlideChanged(({ contextId, n }) => {
   document.querySelectorAll('.slide-thumb').forEach((el) => el.classList.toggle('current', Number(el.dataset.n) === n));
   scrollToSlide(n);
   renderAttachments();
+  renderStage();
 });
 
+$('#slides-close').addEventListener('click', () => $('#slides-btn').click());
 $('#slides-btn').addEventListener('click', () => {
   state.slidesOpen = !state.slidesOpen;
   localStorage.setItem('slidesOpen', state.slidesOpen ? '1' : '0');
