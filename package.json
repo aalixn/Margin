@@ -1,6 +1,6 @@
 {
   "name": "margin",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Ask questions about your lecture slides — slides first, Claude second.",
   "main": "main.js",
   "scripts": {
@@ -69,7 +69,8 @@
       ],
       "darkModeSupport": true,
       "extendInfo": {
-        "NSUserNotificationAlertStyle": "banner"
+        "NSUserNotificationAlertStyle": "banner",
+        "NSAppleEventsUsageDescription": "Margin pauses the lecture video you're watching while you ask a question, and plays it again after."
       }
     }
   },

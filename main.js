@@ -16,6 +16,8 @@ let quickWin = null;
 let currentSlide = null; // { contextId, n, auto } — the slide you're looking at, shared by both windows
 let follower = null;
 let screenReader = null;
+const { LecturePauser } = require('./lib/pause');
+const lecturePauser = new LecturePauser();
 let store;
 const running = new Map(); // requestId -> AbortController
 
@@ -693,6 +695,16 @@ function registerIpc() {
     return { note: paper.title.trim(), results };
   });
 
+  // The open lecture's current chat as question/answer pairs, for flipping back in the quick-ask bar
+  ipcMain.handle('quick:history', (_e, id) => {
+    if (!id || !findContext(id)) return [];
+    const msgs = store.readHistory(id, store.currentChat(id));
+    const pairs = [];
+    for (let i = 1; i < msgs.length; i++) {
+      if (msgs[i].role === 'assistant' && msgs[i - 1].role === 'user') pairs.push({ q: msgs[i - 1].content, a: msgs[i].content, ts: msgs[i].ts || null });
+    }
+    return pairs.slice(-30);
+  });
   ipcMain.handle('quick:context', async () => {
     const id = store.readSettings().lastLectureId;
     const ctx = id && findContext(id);
@@ -862,7 +874,11 @@ function showQuick() {
   const { x, y, width, height } = display.workArea;
   const [w] = quickWin.getSize();
   quickWin.setPosition(Math.round(x + (width - w) / 2), Math.round(y + height * 0.14));
-  const reveal = () => { quickWin.show(); quickWin.focus(); quickWin.webContents.send('quick:shown'); };
+  const reveal = () => {
+    quickWin.show(); quickWin.focus(); quickWin.webContents.send('quick:shown');
+    // Pause the lecture in the background, so the bar itself opens instantly
+    if (store.readSettings().pauseLecture) lecturePauser.pause().then((apps) => { if (quickWin && !quickWin.isDestroyed() && quickWin.isVisible()) quickWin.webContents.send('quick:paused', { apps }); });
+  };
   if (quickWin.webContents.isLoading()) quickWin.webContents.once('did-finish-load', reveal); else reveal();
 }
 
@@ -870,6 +886,8 @@ function hideQuick(keepFocus) {
   if (!quickWin || quickWin.isDestroyed() || !quickWin.isVisible()) return;
   quickWin.hide();
   if (!keepFocus && quickReturnToOtherApp && process.platform === 'darwin') app.hide();
+  // Play the lecture again (not when you jump to the main window to read more)
+  if (!keepFocus) lecturePauser.resume();
 }
 
 let currentHotkey = null;

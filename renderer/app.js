@@ -2122,6 +2122,7 @@ function applySettings() {
   sel.value = s.model;
   $('#set-colours').checked = s.colours;
   $('#set-autodeep').checked = s.autoDeep;
+  $('#set-pause').checked = s.pauseLecture !== false;
   $('#set-hotkey').textContent = prettyKey(s.hotkey);
   $('#set-hotkey-off').classList.toggle('hidden', s.hotkey === 'off');
   document.querySelectorAll('#set-style button').forEach((b) => b.classList.toggle('on', b.dataset.value === s.answerStyle));
@@ -2210,6 +2211,7 @@ $('#set-provider').addEventListener('click', (e) => { if (e.target.dataset.value
 $('#set-model').addEventListener('change', (e) => saveAndApply({ model: e.target.value }));
 $('#set-colours').addEventListener('change', (e) => saveAndApply({ colours: e.target.checked }));
 $('#set-autodeep').addEventListener('change', (e) => saveAndApply({ autoDeep: e.target.checked }));
+$('#set-pause').addEventListener('change', (e) => saveAndApply({ pauseLecture: e.target.checked }));
 $('#set-style').addEventListener('click', (e) => { if (e.target.dataset.value) saveAndApply({ answerStyle: e.target.dataset.value }); });
 $('#set-tracking').addEventListener('click', async (e) => {
   if (!e.target.dataset.value) return;

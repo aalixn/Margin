@@ -1,4 +1,11 @@
-## What's new in 1.3.0
+## What's new in 1.4.0
+
+- **The lecture pauses while you ask.** Opening the quick-ask bar pauses the video you're watching (in Safari, Chrome, Arc, Brave, Edge, QuickTime, VLC or IINA) and plays it again when you close the bar. Turn it off in Settings.
+- **Flip back through earlier answers** in the quick-ask bar with ‹ › (or ← → when the box is empty).
+- **Simpler · Go deeper · Example** under each answer in the quick-ask bar.
+- **Make cards from the quick-ask bar**, with the same card editor as the main window.
+
+## New in 1.3.0
 
 - **Margin checks which slide you're on when you ask.** Each question (in the main window or the quick-ask bar) reads your screen once, on your Mac, and jumps to that slide, switching lecture if needed. If it can't tell, it sends Claude a screenshot so "this slide" still works. Choose **Off / When I ask / Auto-follow** in Settings.
 - **Smaller download:** about 130 MB of unused files trimmed from the app.

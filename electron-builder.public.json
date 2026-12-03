@@ -62,7 +62,10 @@
           "x64"
         ]
       }
-    ]
+    ],
+    "extendInfo": {
+      "NSAppleEventsUsageDescription": "Margin pauses the lecture video you're watching while you ask a question, and plays it again after."
+    }
   },
   "dmg": {
     "title": "Margin ${version}"

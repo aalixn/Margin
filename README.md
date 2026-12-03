@@ -23,7 +23,7 @@ Answers are colour-coded so you always know where the information came from:
 
 - **Short answers first:** about a minute of reading. **More detail** gives the full answer with a stronger model.
 - **Chats per lecture** (⌘N for a new one) and **search** across every chat and slide (⌘⇧F).
-- **Quick ask (⌥ Space):** ask from anywhere, even over a full-screen lecture video.
+- **Quick ask (⌥ Space):** ask from anywhere, even over a full-screen lecture video. The lecture pauses while the bar is open, and you can flip back through earlier answers.
 - **Ask about your screen:** drag a box around a diagram or equation and ask about it.
 - **Dictation:** ask out loud with macOS dictation.
 - **Slides beside the chat:** drag the panel wider for a grid or a big view of the current slide. Click a slide to ask about it.
