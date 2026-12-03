@@ -21,14 +21,18 @@ Answers are colour-coded so you always know where the information came from:
 
 ## Features
 
-- **A conversation per lecture**, saved so you can pick up where you left off.
+- **Short answers first:** about a minute of reading. **More detail** gives the full answer with a stronger model.
+- **Chats per lecture** (⌘N for a new one) and **search** across every chat and slide (⌘⇧F).
 - **Quick ask (⌥ Space):** ask from anywhere, even over a full-screen lecture video.
 - **Ask about your screen:** drag a box around a diagram or equation and ask about it.
 - **Dictation:** ask out loud with macOS dictation.
-- **Slides beside the chat:** click a slide to ask about it, or turn on **auto-follow** to keep up with the lecture you're watching. The text recognition runs on your Mac and sends nothing anywhere.
+- **Slides beside the chat:** drag the panel wider for a grid or a big view of the current slide. Click a slide to ask about it, or turn on **auto-follow** to keep up with the lecture you're watching (it runs on your Mac and sends nothing anywhere).
+- **Show me where:** jump from an answer to the slides it came from.
+- **Highlight to ask:** select part of an answer to ask about just that.
+- **Read aloud** with your Mac's voices, and **focus mode** (⌘.) to hide the side panels.
 - **Full reads:** Claude reads every figure, diagram and handwritten note on a deck once, and remembers it.
 - **Exam scope:** ask across every lecture that's on your next exam. Hide the ones that aren't.
-- **Quiz me:** multiple-choice quizzes from your slides, with explanations.
+- **Quiz tab:** one question at a time with explanations, an "I don't know" option, past scores, and a retry of what you missed. A ring beside each lecture shows how much you've studied it.
 - **Exam countdown** with a daily study plan.
 - **Light and dark themes**, six fonts and three text sizes.
 
