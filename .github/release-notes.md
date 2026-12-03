@@ -1,4 +1,8 @@
-## What's new in 1.4.1
+## What's new in 1.5.0
+
+- **Update notices:** Margin tells you when a newer version is out on GitHub.
+
+## New in 1.4.1
 
 - **Open in the background:** Margin can start with just the quick-ask shortcut ready; click Margin in the Dock for the full window (Settings).
 - The quick-ask bar now says **Media paused** while it has paused your video.

@@ -1,12 +1,13 @@
 {
   "name": "margin",
-  "version": "1.4.1",
+  "version": "1.5.0",
   "description": "Ask questions about your lecture slides — slides first, Claude second.",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
     "install-app": "bash scripts/install-app.sh",
-    "dist:public": "electron-builder --config electron-builder.public.json --mac --publish never"
+    "dist:public": "electron-builder --config electron-builder.public.json --mac --publish never",
+    "signing-cert": "bash scripts/signing-cert.sh"
   },
   "author": "aalixn",
   "license": "MIT",

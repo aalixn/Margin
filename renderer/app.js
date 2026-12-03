@@ -1702,6 +1702,17 @@ api.onFollowStatus(({ status }) => showFollowStatus(status));
 function showNotice(msg) { const n = $('#notice'); n.textContent = msg; n.classList.remove('hidden'); }
 function hideNotice() { $('#notice').classList.add('hidden'); }
 
+// A new version was pulled in the background: offer to restart into it
+function showUpdateReady(version) {
+  if (!version) return;
+  const n = $('#update-ready');
+  n.querySelector('span').textContent = `Margin ${version} is ready.`;
+  n.classList.remove('hidden');
+}
+api.onUpdateReady(({ version }) => showUpdateReady(version));
+api.updateStatus().then(showUpdateReady).catch(() => {});
+$('#update-ready button').addEventListener('click', () => api.restartForUpdate());
+
 function autoGrow() {
   const t = $('#question');
   t.style.height = 'auto';

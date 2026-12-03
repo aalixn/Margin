@@ -18,8 +18,17 @@ npx electron-builder --mac dir $BUILD_ARCH \
   -c.mac.identity=null
 
 APP="$OUT/$NAME.app"
-echo "→ Signing for this Mac…"
-codesign --force --deep --sign - "$APP"
+# With the certificate from `npm run signing-cert`, every build is signed the same way, so macOS keeps
+# Margin-solo's permissions (Screen Recording and the rest) across reinstalls. Without it, each build
+# looks like a new app to macOS.
+IDENTITY="Margin Local Signing"
+if security find-identity -v -p codesigning 2>/dev/null | grep -q "$IDENTITY"; then
+  echo "→ Signing with \"$IDENTITY\"…"
+  codesign --force --deep --sign "$IDENTITY" "$APP"
+else
+  echo "→ Signing for this Mac… (run 'npm run signing-cert' once so macOS keeps Margin's permissions between installs)"
+  codesign --force --deep --sign - "$APP"
+fi
 
 ROOT="/Applications"
 [ -w "$ROOT" ] || { ROOT="$HOME/Applications"; mkdir -p "$ROOT"; }

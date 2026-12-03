@@ -17,6 +17,7 @@ let follower = null;
 let screenReader = null;
 let startedHidden = false;
 const { LecturePauser } = require('./lib/pause');
+const updater = require('./lib/updater');
 const lecturePauser = new LecturePauser();
 let store;
 const running = new Map(); // requestId -> AbortController
@@ -81,6 +82,7 @@ app.whenReady().then(() => {
   startWatching();
   setTimeout(warmUp, 1500);
   setTimeout(checkForNewLectures, 4000);
+  setTimeout(checkForUpdates, 20000);
   powerMonitor.on('suspend', () => ai.dropSpares());
   powerMonitor.on('lock-screen', () => ai.dropSpares());
   // macOS also sends 'activate' right at launch: ignore that one when opening in the background
@@ -708,6 +710,8 @@ function registerIpc() {
   });
 
   // The open lecture's current chat as question/answer pairs, for flipping back in the quick-ask bar
+  ipcMain.handle('update:status', () => updateReady);
+  ipcMain.handle('update:restart', () => restartForUpdate());
   ipcMain.handle('quick:history', (_e, id) => {
     if (!id || !findContext(id)) return [];
     const msgs = store.readHistory(id, store.currentChat(id));
@@ -1063,6 +1067,37 @@ function courseIndex(course) {
   courseIndexes.set(course.path, { key, value });
   return value;
 }
+
+// ---------- Updates ----------
+// Personal edition: pulls new versions into the project folder it runs from (used from the next launch).
+// Public download: says when a newer release is on GitHub. Checks at launch and every 6 hours.
+let updateReady = null;
+async function checkForUpdates() {
+  setTimeout(checkForUpdates, 6 * 60 * 60 * 1000);
+  if (process.env.MARGIN_TEST || process.env.MARGIN_DEMO) return;
+  const told = store.readSettings().updateNotified;
+  const notify = (version, title, body, onClick) => {
+    if (told === version || !Notification.isSupported()) return;
+    store.saveSettings({ updateNotified: version });
+    const n = new Notification({ title, body, silent: true });
+    n.on('click', onClick);
+    n.show();
+  };
+  if (store.edition === 'public') {
+    const r = await updater.newerRelease(app.getVersion(), (url, o) => require('electron').net.fetch(url, o));
+    if (r) notify(r.version, `Margin ${r.version} is available`, 'Click to download it from GitHub.', () => shell.openExternal(r.url));
+    return;
+  }
+  const r = await updater.updateProjectFolder(__dirname);
+  if (r?.updated) {
+    updateReady = r.updated;
+    if (win && !win.isDestroyed()) win.webContents.send('update:ready', { version: r.updated });
+    notify(r.updated, `Margin updated to ${r.updated}`, 'It switches over next time Margin opens. Click to restart now.', restartForUpdate);
+  } else if (r?.blocked) {
+    console.log('[margin] not updating, files changed here:', r.blocked.join(', '));
+  }
+}
+function restartForUpdate() { app.relaunch(); app.exit(0); }
 
 // Screenshots go to Claude as JPEGs, scaled down to what Claude actually uses (smaller = fewer tokens)
 function imageForClaude(img) {
