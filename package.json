@@ -1,6 +1,6 @@
 {
   "name": "margin",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Ask questions about your lecture slides \u2014 slides first, Claude second.",
   "main": "main.js",
   "scripts": {

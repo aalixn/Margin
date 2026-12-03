@@ -1,4 +1,9 @@
-## What's new in 1.2.0
+## What's new in 1.2.1
+
+- **Fixed:** items in the ⋯ menu (Show slides in Finder, New chat, Focus mode, Search, Delete this chat) didn't respond to clicks.
+- **Hide the lecture list on its own:** click the sidebar icon or press ⌘\\. Focus mode (⌘.) no longer shows a label at the top.
+
+## New in 1.2.0
 
 - **Shorter answers first:** about a minute of reading. **More detail** gives the full answer with a stronger model.
 - **Chats per lecture:** ⌘N starts a fresh chat; earlier ones stay in the **Chat ▾** menu.
