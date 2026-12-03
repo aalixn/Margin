@@ -76,8 +76,6 @@ api.onDelta(({ requestId, text }) => {
   if (active?.id !== requestId) return;
   if (!active.started) { active.started = true; $('#qans').innerHTML = ''; $('#qstatus').textContent = ''; }
   active.renderer.push(text);
-  const body = $('#qbody');
-  body.scrollTop = body.scrollHeight;
 });
 api.onDone(({ requestId }) => {
   if (active?.id !== requestId) return;

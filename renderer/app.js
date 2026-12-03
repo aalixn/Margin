@@ -629,11 +629,6 @@ function addTurnActions(turn, text, question, model, index, tokens) {
   turn.el.appendChild(bar);
 }
 
-function nearBottom() {
-  const t = $('#thread');
-  return t.scrollHeight - t.scrollTop - t.clientHeight < 140;
-}
-
 function markHasChat(id) {
   for (const c of state.library?.courses || []) {
     if (c.scopeId === id) c.scopeHasChat = true;
@@ -655,7 +650,9 @@ async function askQuestion(question, kind, { model, replace } = {}) {
   const turn = replace ? replace.turn : addTurn(question, false, { images: images.map((i) => i.thumb), slide: slideAtAsk });
   if (replace) turn.el.querySelector('.turn-actions')?.remove();
   turn.answer.innerHTML = '<div class="thinking"><i></i><i></i><i></i></div>';
-  if (!replace) $('#thread').scrollTop = $('#thread').scrollHeight;
+  // Bring the new question into view once; after that the answer grows below it and the
+  // scroll position is left entirely to the user.
+  if (!replace) requestAnimationFrame(() => turn.el.scrollIntoView({ block: 'start', behavior: 'smooth' }));
 
   const requestId = crypto.randomUUID();
   const renderer = new StreamRenderer(turn.answer);
@@ -668,9 +665,7 @@ async function askQuestion(question, kind, { model, replace } = {}) {
     onDelta: (chunk) => {
       if (!started) { started = true; turn.answer.innerHTML = ''; }
       text += chunk;
-      const stick = nearBottom();
       renderer.push(chunk);
-      if (stick) requestAnimationFrame(() => { $('#thread').scrollTop = $('#thread').scrollHeight; });
     },
     onDone: (model, tokens) => {
       if (!started) turn.answer.innerHTML = '';
