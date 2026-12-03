@@ -613,7 +613,7 @@ function addTurnActions(turn, text, question, model, index, tokens) {
     const cb = document.createElement('button');
     cb.className = 'follow follow-cards';
     cb.textContent = '+ Cards';
-    cb.title = `Make AnkiPapers cards from this answer and add them to “${state.cardNote.name}”`;
+    cb.title = `Make cards from this answer and add them to “${state.cardNote.name}” in Anki Papers`;
     cb.onclick = () => openCardsPanel(turn, question, text);
     bar.appendChild(cb);
   }
@@ -696,9 +696,11 @@ function openCardsPanel(turn, question, answer) {
       done = true;
       state.cardNote = { ...state.cardNote, count: (state.cardNote?.count || 0) + r.added };
       panel.classList.add('added');
-      panel.innerHTML = '<span class="cp-done"></span><button class="cp-reveal">Show in Finder</button>';
-      panel.querySelector('.cp-done').textContent = `✓ Added ${r.added === 1 ? '1 card' : r.added + ' cards'} to ${r.note} · ${r.section}`;
-      panel.querySelector('.cp-reveal').onclick = () => api.revealCardNote(contextId);
+      const n = r.added === 1 ? '1 card' : `${r.added} cards`;
+      panel.innerHTML = '<span class="cp-done"></span>';
+      panel.querySelector('.cp-done').textContent = r.queued
+        ? `Queued ${n} for “${r.note}”. They'll be added next time Anki is open.`
+        : `✓ Added ${n} to “${r.note}” · ${r.section}. Press Ctrl+G in Anki Papers to make them.`;
     } catch (e) {
       btn.disabled = false;
       status.textContent = cleanErr(e);

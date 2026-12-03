@@ -17,7 +17,6 @@ contextBridge.exposeInMainWorld('margin', {
   cardNote: (contextId) => ipcRenderer.invoke('cards:note', contextId),
   suggestCards: (payload) => ipcRenderer.invoke('cards:suggest', payload),
   addCards: (payload) => ipcRenderer.invoke('cards:add', payload),
-  revealCardNote: (contextId) => ipcRenderer.invoke('cards:reveal', contextId),
   onDelta: (fn) => ipcRenderer.on('ask:delta', (_e, d) => fn(d)),
   onDone: (fn) => ipcRenderer.on('ask:done', (_e, d) => fn(d)),
   onError: (fn) => ipcRenderer.on('ask:error', (_e, d) => fn(d)),

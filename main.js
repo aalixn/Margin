@@ -400,28 +400,29 @@ function registerIpc() {
     }
   });
 
-  // AnkiPapers notes (personal edition only)
-  const cardNoteFor = (contextId) => {
+  // AnkiPapers (personal edition only): cards go to the paper inside Anki through the add-on's bridge
+  const bridgeDir = path.join(store.dataDir, 'ankipapers');
+  const cardPaperFor = (contextId) => {
     if (store.edition === 'public') return null;
     const ctx = findContext(contextId);
     if (!ctx || ctx.kind !== 'lecture') return null;
-    const note = cards.findCardNote(ctx.course.path, ctx.lectures[0].number);
-    return note ? { ctx, note } : null;
+    const n = ctx.lectures[0].number;
+    const note = cards.findCardNote(ctx.course.path, n);
+    const paper = cards.findPaper(cards.readSnapshot(bridgeDir), ctx.course.name, n, note?.name);
+    return paper ? { ctx, paper, note } : null;
   };
   const plainAnswer = (t) => String(t || '').replace(/<\/?(lec|add)>/g, '').trim();
 
   ipcMain.handle('cards:note', (_e, contextId) => {
-    const found = cardNoteFor(contextId);
-    if (!found) return null;
-    const text = fs.readFileSync(found.note.path, 'utf8');
-    return { name: found.note.name, count: cards.existingCards(text).count };
+    const found = cardPaperFor(contextId);
+    return found ? { name: found.paper.title.trim(), count: cards.existingCards(found.paper.content || '').count } : null;
   });
 
   ipcMain.handle('cards:suggest', async (_e, { requestId, contextId, question, answer }) => {
-    const found = cardNoteFor(contextId);
-    if (!found) throw new Error('No AnkiPapers note found for this lecture.');
-    const { ctx, note } = found;
-    const text = fs.readFileSync(note.path, 'utf8');
+    const found = cardPaperFor(contextId);
+    if (!found) throw new Error('No Anki Papers paper found for this lecture.');
+    const { ctx, paper, note } = found;
+    const text = paper.content || '';
     const sections = cards.headings(text).filter((h) => h.level >= 2).map((h) => h.text);
     const opts = aiOptions();
     const controller = new AbortController();
@@ -434,7 +435,7 @@ function registerIpc() {
         sections, existing: cards.existingCards(text).text, images: cards.slideImages(note, ctx.lectures[0].number),
       });
       const { block, fixes } = cards.cleanBlock(out.cards, note);
-      return { note: note.name, sections, section: sections.includes(out.section) ? out.section : null, cards: block, count: cards.countCards(block), fixes };
+      return { note: paper.title.trim(), sections, section: sections.includes(out.section) ? out.section : null, cards: block, count: cards.countCards(block), fixes };
     } catch (err) {
       const msg = ai.friendlyError(err, opts.provider);
       throw cleanError(msg || 'Stopped.');
@@ -443,18 +444,21 @@ function registerIpc() {
     }
   });
 
-  ipcMain.handle('cards:add', (_e, { contextId, section, cards: block }) => {
-    const found = cardNoteFor(contextId);
-    if (!found) throw new Error('No AnkiPapers note found for this lecture.');
-    const { block: clean } = cards.cleanBlock(block, found.note);
-    if (!cards.countCards(clean)) throw new Error('There are no cards to add.');
-    const r = cards.addToNote(found.note, section || null, clean, path.join(store.dataDir, 'card-backups'));
-    return { ...r, note: found.note.name };
-  });
-
-  ipcMain.handle('cards:reveal', (_e, contextId) => {
-    const found = cardNoteFor(contextId);
-    if (found) shell.showItemInFolder(found.note.path);
+  ipcMain.handle('cards:add', async (_e, { contextId, section, cards: block }) => {
+    const found = cardPaperFor(contextId);
+    if (!found) throw new Error('No Anki Papers paper found for this lecture.');
+    const { paper, note } = found;
+    const { block: clean } = cards.cleanBlock(block, note);
+    const added = cards.countCards(clean);
+    if (!added) throw new Error('There are no cards to add.');
+    const sections = cards.headings(paper.content || '').map((h) => h.text);
+    const id = require('crypto').randomUUID();
+    cards.queueCards(bridgeDir, { id, paper_id: paper.id, paper_title: paper.title, section: section || null, block: clean, base_dir: note?.dir || '', created: Date.now() });
+    const r = await cards.waitForResult(bridgeDir, id);
+    const where = section && sections.includes(section) ? section : cards.NEW_SECTION;
+    if (!r) return { added, note: paper.title.trim(), section: where, queued: true };
+    if (!r.ok) throw new Error(`Anki Papers couldn’t add the cards: ${r.error || 'unknown error'}`);
+    return { added, note: paper.title.trim(), section: where };
   });
 
   ipcMain.handle('quick:context', async () => {
