@@ -739,6 +739,7 @@ function registerIpc() {
         getMaskWindows: () => process.env.MARGIN_TEST_NOMASK ? [] : BrowserWindow.getAllWindows().filter((w) => w.isVisible() && !w.isMinimized()).map((w) => w.getBounds()),
         onSlide: (n) => setCurrentSlide(follower.contextId, n, true),
         onStatus: (status) => sendAll('follow:status', { status }),
+        debugDir: store.dataDir,
       });
     }
     follower.contextId = contextId;
