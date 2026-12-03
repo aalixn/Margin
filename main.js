@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, nativeTheme, globalShortcut, Notification, screen, nativeImage, Menu } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, nativeTheme, globalShortcut, Notification, screen, nativeImage, Menu, powerMonitor } = require('electron');
 const os = require('os');
 const { execFile } = require('child_process');
 const { Follower } = require('./lib/follow');
@@ -6,7 +6,7 @@ const path = require('path');
 const fs = require('fs');
 const { Store } = require('./lib/store');
 const { scanLibrary } = require('./lib/library');
-const { extractSlides, slidesAsPromptText, deepSourceFile, readDeep, writeDeep } = require('./lib/slides');
+const { extractSlides, slidesAsPromptText, deepSourceFile, deepFile, readDeep, writeDeep } = require('./lib/slides');
 const ai = require('./lib/ai');
 const cards = require('./lib/cards');
 const where = require('./lib/where');
@@ -44,7 +44,7 @@ function createWindow() {
     titleBarStyle: 'hiddenInset',
     trafficLightPosition: { x: 16, y: 18 },
     vibrancy: 'sidebar',
-    visualEffectState: 'active',
+    visualEffectState: 'followWindow', // the sidebar blur rests when Margin isn't the front window
     backgroundColor: '#00000000',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -55,6 +55,11 @@ function createWindow() {
   });
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   win.on('closed', () => { win = null; });
+  // Keep the fast-start Claude process only while Margin is in use
+  win.on('focus', () => { clearTimeout(idleTimer); warmUp(); });
+  win.on('blur', scheduleIdle);
+  win.on('hide', scheduleIdle);
+  win.on('minimize', scheduleIdle);
   win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: 'deny' }; });
   win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('file://')) { e.preventDefault(); shell.openExternal(url); } });
 }
@@ -68,6 +73,8 @@ app.whenReady().then(() => {
   startWatching();
   setTimeout(warmUp, 1500);
   setTimeout(checkForNewLectures, 4000);
+  powerMonitor.on('suspend', () => ai.dropSpares());
+  powerMonitor.on('lock-screen', () => ai.dropSpares());
   app.on('activate', () => { if (!win || win.isDestroyed()) createWindow(); else win.show(); });
 });
 
@@ -101,7 +108,18 @@ function findContext(id) {
 }
 
 // How much of a lecture you've studied: asked about it, had it fully read, and your best quiz score
-function lectureProgress(l) {
+const progressCache = new Map(); // lecture id -> { key, value }
+function lectureProgress(l, fileTimes) {
+  const base = require('crypto').createHash('sha1').update(l.id).digest('hex');
+  const deepKey = (() => { try { const f = deepFile(l, store.deepDir); return f && fs.existsSync(f) ? fs.statSync(f).mtimeMs : 0; } catch { return 0; } })();
+  const key = `${fileTimes?.get(base) || 0}|${deepKey}`;
+  const hit = progressCache.get(l.id);
+  if (hit && hit.key === key) return hit.value;
+  const value = computeProgress(l);
+  progressCache.set(l.id, { key, value });
+  return value;
+}
+function computeProgress(l) {
   let asked = 0;
   let best = null;
   for (const m of store.readAllHistory(l.id)) {
@@ -175,6 +193,18 @@ function recordUsage(u) {
 }
 
 // Keep a Claude process warm so answers start faster (subscription only)
+// After a while away from Margin (sooner on battery), close the waiting Claude process.
+// It starts again as soon as you come back, so the first answer is still quick.
+let idleTimer = null;
+function scheduleIdle() {
+  clearTimeout(idleTimer);
+  const mins = powerMonitor.isOnBatteryPower?.() ? 3 : 10;
+  idleTimer = setTimeout(() => {
+    const quickOpen = quickWin && !quickWin.isDestroyed() && quickWin.isVisible();
+    if (!(win && !win.isDestroyed() && win.isFocused()) && !quickOpen) ai.dropSpares();
+  }, mins * 60 * 1000);
+}
+
 function warmUp() {
   const s = store.readSettings();
   if (s.provider === 'subscription') ai.prewarmSpare(s.answerStyle === 'thoughtful', s.model === 'auto');
@@ -299,12 +329,21 @@ function registerIpc() {
 
   ipcMain.handle('library:scan', () => {
     const lib = scanLibrary(store.readSettings().universityPath);
+    // newest change to each lecture's chat/quiz files, so study progress is only recounted when something changed
+    const fileTimes = new Map();
+    try {
+      for (const f of fs.readdirSync(store.historyDir)) {
+        const b = f.slice(0, 40);
+        const t = fs.statSync(path.join(store.historyDir, f)).mtimeMs;
+        if (t > (fileTimes.get(b) || 0)) fileTimes.set(b, t);
+      }
+    } catch { /* no chats yet */ }
     for (const c of lib.courses) {
       c.scopeId = SCOPE_PREFIX + c.path;
       c.scopeHasChat = store.hasChat(c.scopeId);
       for (const l of [...c.lectures, ...c.other]) {
         l.hasChat = store.hasChat(l.id);
-        l.progress = lectureProgress(l);
+        l.progress = lectureProgress(l, fileTimes);
       }
     }
     setImmediate(checkForNewLectures); // fallback for when folder watching misses something
@@ -731,16 +770,6 @@ function registerIpc() {
   });
 }
 
-// Plain-text version of a quiz and the student's answers, so later questions have context.
-function quizSummary(quiz, answers) {
-  const letters = 'ABCDEFGH';
-  const lines = quiz.questions.map((q, i) => {
-    const picked = answers[i];
-    const status = picked == null ? 'not answered yet' : picked === q.answer ? 'student got it right' : `student chose ${letters[picked]} (wrong)`;
-    return `Q${i + 1}. ${q.q}\n${q.options.map((o, j) => `   ${letters[j]}. ${o}`).join('\n')}\n   Correct: ${letters[q.answer]} — ${status}`;
-  });
-  return `[I gave the student a quiz: "${quiz.title}"]\n${lines.join('\n')}`;
-}
 
 // ---------------------------------------------------------------------------
 // Quick ask: a floating bar on a global hotkey, over whatever you're watching
