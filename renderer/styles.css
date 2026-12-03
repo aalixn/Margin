@@ -795,3 +795,15 @@ body.focus #topbar { padding-left: 92px; transition: padding .35s ease; }
 body.side-tucked:not(.focus) #sidebar { margin-left: -272px; opacity: 0; pointer-events: none; }
 body.side-tucked:not(.focus) #topbar { padding-left: 92px; }
 .lecture .has-chat { width: 5px; height: 5px; border-radius: 50%; background: var(--ai); margin-left: auto; flex-shrink: 0; align-self: center; opacity: .7; }
+
+/* ---------- Hide the lecture list ---------- */
+.side-toggle { border: 0; background: none; color: var(--text-faint); width: 28px; height: 26px; border-radius: 6px; display: grid; place-items: center; cursor: pointer; padding: 0; }
+.side-toggle:hover { color: var(--text); background: rgba(var(--fg-rgb), .06); }
+.sidebar-top { display: flex; align-items: center; }
+#side-close { margin-left: 74px; margin-right: auto; }
+#side-open { display: none; margin-right: 10px; }
+body.side-hidden #sidebar { margin-left: -272px; opacity: 0; pointer-events: none; }
+body.side-hidden #topbar, body.side-tucked #topbar, body.focus #topbar { padding-left: 84px; }
+body.side-hidden:not(.focus) #side-open { display: grid; }
+#topbar { display: flex; align-items: center; }
+#topbar > .lecture-heading { flex: 1; min-width: 0; }

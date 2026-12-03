@@ -9,6 +9,7 @@
 <body>
   <aside id="sidebar">
     <div class="sidebar-top drag">
+      <button id="side-close" class="side-toggle no-drag" title="Hide the lecture list (⌘\)"><svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="3.5" width="15" height="13" rx="2.5"/><path d="M7.5 3.5v13"/></svg></button>
       <div class="brand no-drag"><span class="brand-mark"></span>Margin</div>
     </div>
     <div class="search no-drag">
@@ -26,6 +27,7 @@
 
   <main id="main">
     <header id="topbar" class="drag">
+      <button id="side-open" class="side-toggle no-drag" title="Show the lecture list (⌘\)"><svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2.5" y="3.5" width="15" height="13" rx="2.5"/><path d="M7.5 3.5v13"/></svg></button>
       <div class="lecture-heading no-drag">
         <div id="crumb" class="crumb"></div>
         <h1 id="lecture-title"></h1>
@@ -122,7 +124,6 @@
   </div>
 
   <div id="ctx-menu" class="menu ctx hidden"></div>
-  <button id="focus-exit" class="focus-exit hidden" title="Leave focus mode (⌘.)">Focus · ⌘. to exit</button>
   <div id="chats-menu" class="menu chats-menu hidden"></div>
   <div id="followup-menu" class="menu followup-menu hidden"></div>
   <div id="sel-pop" class="sel-pop hidden">

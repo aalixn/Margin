@@ -748,10 +748,20 @@ function toggleFocus(on = !document.body.classList.contains('focus')) {
   document.body.classList.toggle('focus', on);
   setTimeout(() => applySlidesWidth(Number(localStorage.getItem('slidesWidth')) || 214), 380);
   localStorage.setItem('focus', on ? '1' : '0');
-  $('#focus-exit').classList.toggle('hidden', !on);
 }
-$('#focus-exit').addEventListener('click', () => toggleFocus(false));
 if (localStorage.getItem('focus') === '1') toggleFocus(true);
+
+// ---------------------------------------------------------------------------
+// Hide / show the lecture list (⌘\\), separately from focus mode
+// ---------------------------------------------------------------------------
+function toggleSidebar(on = document.body.classList.contains('side-hidden')) {
+  document.body.classList.toggle('side-hidden', !on);
+  localStorage.setItem('sideHidden', on ? '0' : '1');
+  updateTuck($('#slides-panel').classList.contains('hidden') ? 0 : $('#slides-panel').getBoundingClientRect().width);
+}
+$('#side-close').addEventListener('click', () => toggleSidebar(false));
+$('#side-open').addEventListener('click', () => toggleSidebar(true));
+if (localStorage.getItem('sideHidden') === '1') document.body.classList.add('side-hidden');
 
 // ---------------------------------------------------------------------------
 // Waiting messages: say what's happening until the first words arrive
@@ -1452,7 +1462,7 @@ const CHAT_MIN = 400;
 const SIDEBAR_W = 272;
 const slidesMax = () => Math.max(SLIDES_MIN, Math.min(1400, window.innerWidth - CHAT_MIN));
 function updateTuck(w) {
-  const tuck = !document.body.classList.contains('focus') && w > window.innerWidth - SIDEBAR_W - CHAT_MIN;
+  const tuck = !document.body.classList.contains('focus') && !document.body.classList.contains('side-hidden') && w > window.innerWidth - SIDEBAR_W - CHAT_MIN;
   document.body.classList.toggle('side-tucked', tuck);
 }
 let stageN = null;
@@ -1681,6 +1691,7 @@ document.addEventListener('keydown', (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); $('#question').focus(); }
   if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'n') { e.preventDefault(); newChat(); return; }
   if ((e.metaKey || e.ctrlKey) && e.key === '.') { e.preventDefault(); toggleFocus(); return; }
+  if ((e.metaKey || e.ctrlKey) && e.key === '\\') { e.preventDefault(); toggleSidebar(); return; }
   if (e.key === 'Escape' && speaking) { stopSpeaking(); return; }
   if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'f') { e.preventDefault(); openSearch(); return; }
   if (e.key === 'Escape' && !$('#search').classList.contains('hidden')) { closeSearch(); return; }
@@ -1728,7 +1739,7 @@ $('#more-btn').addEventListener('click', (e) => {
 });
 document.addEventListener('click', () => $('#more-menu').classList.add('hidden'));
 $('#more-menu').addEventListener('click', async (e) => {
-  const t = e.target.closest?.('[data-theme]');
+  const t = e.target.closest?.('.menu-theme [data-theme]'); // (the page itself also carries data-theme)
   if (t) { e.stopPropagation(); await setTheme(t.dataset.theme); paintMenuTheme(); return; }
   const action = e.target.dataset.action;
   if (!action || !state.ctxId) return;
