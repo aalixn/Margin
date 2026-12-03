@@ -687,10 +687,10 @@ function addTurnActions(turn, text, question, model, index, tokens) {
 }
 
 // AnkiPapers cards from an answer (personal edition) — see cards-editor.js
-function openCardsPanel(turn, question, answer) {
+function openCardsPanel(turn, question, answer, extra = {}) {
   openCards(turn, {
     api, contextId: state.ctxId, question, answer, noteName: state.cardNote?.name, cleanErr,
-    onAdded: (n) => { if (state.cardNote) state.cardNote.count = (state.cardNote.count || 0) + n; },
+    onAdded: (n) => { if (state.cardNote) state.cardNote.count = (state.cardNote.count || 0) + n; extra.onAdded?.(n); },
   });
 }
 
@@ -842,6 +842,9 @@ async function renderQuizView() {
     start.appendChild(r);
   }
   inner.appendChild(start);
+  const troubleSlot = qEl('div');
+  inner.appendChild(troubleSlot);
+  renderTroubles(troubleSlot);
 
   if (state.quizzes.length) {
     inner.appendChild(qEl('div', 'qz-section', 'Past quizzes'));
@@ -870,6 +873,38 @@ async function renderQuizView() {
     inner.appendChild(list);
   }
   wrap.appendChild(inner);
+}
+
+// Questions missed twice or more → offer to turn them into cards (personal edition, lecture has a paper)
+async function renderTroubles(container) {
+  if (!state.cardNote || isScope()) return;
+  const id = state.ctxId;
+  const list = await api.quizTroubles(id).catch(() => []);
+  if (state.ctxId !== id || !list.length || !container.isConnected) return;
+  const box = qEl('div', 'qz-trouble');
+  const head = qEl('div', 'qz-trouble-head');
+  head.append(qEl('div', 'qz-trouble-title', 'Keeps tripping you up'), qEl('div', 'qz-trouble-sub', `You've missed ${list.length === 1 ? 'this question' : 'these questions'} more than once. A flashcard will help it stick.`));
+  box.appendChild(head);
+  const ul = qEl('div', 'qz-trouble-list');
+  for (const t of list.slice(0, 6)) {
+    const row = qEl('div', 'qz-trouble-row');
+    row.append(qEl('span', 'qz-trouble-q', t.q), qEl('span', 'qz-trouble-n', `missed ${t.misses}×`));
+    ul.appendChild(row);
+  }
+  box.appendChild(ul);
+  const make = qEl('button', 'qz-trouble-btn', list.length === 1 ? 'Make a card' : 'Make cards');
+  const panelHost = qEl('div');
+  make.onclick = () => {
+    make.hidden = true;
+    const picked = list.slice(0, 6);
+    const answer = picked.map((t) => `Question: ${t.q}\nCorrect answer: ${t.answer}\nWhy: ${toPlain(t.explanation)}`).join('\n\n');
+    let marked = false;
+    openCardsPanel({ el: panelHost }, 'Quiz questions I keep getting wrong', answer, {
+      onAdded: () => { if (!marked) { marked = true; api.markCarded(id, picked.map((t) => t.q)); } },
+    });
+  };
+  box.append(make, panelHost);
+  container.appendChild(box);
 }
 
 async function startQuiz({ count, focus } = {}) {
@@ -960,12 +995,14 @@ function renderQuizRun() {
       b.classList.toggle('wrong', oi === picked && picked !== q.answer);
       b.classList.toggle('dim', oi !== q.answer && oi !== picked);
     });
-    expl.innerHTML = `<div class="verdict ${picked === q.answer ? 'ok' : 'no'}">${picked === q.answer ? 'Correct' : 'Not quite'}</div>`;
+    const dunno = picked === -1;
+    expl.innerHTML = `<div class="verdict ${picked === q.answer ? 'ok' : dunno ? 'idk' : 'no'}">${picked === q.answer ? 'Correct' : dunno ? 'Here’s the answer' : 'Not quite'}</div>`;
     const body = qEl('div');
     body.innerHTML = toHtml(q.explanation || '');
     expl.appendChild(body);
     expl.classList.add('shown');
     if (animate) expl.classList.add('pop');
+    idk.hidden = true;
     next.hidden = false;
     if (animate) next.focus();
   };
@@ -981,9 +1018,12 @@ function renderQuizRun() {
     b.onclick = () => choose(oi);
     opts.appendChild(b);
   });
-  card.append(opts, expl, next);
+  const idk = qEl('button', 'qz-idk', 'I don’t know');
+  idk.title = 'Show the answer (press 0 or ?). It counts as not correct, and comes back in Retry what I missed.';
+  idk.onclick = () => choose(-1);
+  card.append(opts, expl, idk, next);
   inner.appendChild(card);
-  inner.appendChild(qEl('div', 'qz-keys', 'Press A–D or 1–4 to answer · Enter for the next question · Esc for all quizzes'));
+  inner.appendChild(qEl('div', 'qz-keys', 'A–D or 1–4 to answer · 0 or ? for I don’t know · Enter for the next question · Esc for all quizzes'));
   run.choose = choose;
   run.next = () => { if (!next.hidden) next.click(); };
   if (quiz.answers[run.i] != null) reveal(false);
@@ -1000,7 +1040,7 @@ function renderQuizResults(inner, quiz) {
   if (missed.length) {
     const go = qEl('button', 'primary', 'Go over what I missed');
     go.onclick = () => {
-      const list = missed.map(({ q, i }) => `- "${q.q}" (I picked "${q.options[quiz.answers[i]] ?? 'nothing'}", the answer was "${q.options[q.answer]}")`).join('\n');
+      const list = missed.map(({ q, i }) => quiz.answers[i] === -1 ? `- "${q.q}" (I didn't know; the answer was "${q.options[q.answer]}")` : `- "${q.q}" (I picked "${q.options[quiz.answers[i]] ?? 'nothing'}", the answer was "${q.options[q.answer]}")`).join('\n');
       state.quizRun = null;
       setView('chat');
       askQuestion(`Help me understand the quiz questions I got wrong, so I don't make these mistakes again:\n${list}`, undefined, { depth: 'full' });
@@ -1014,16 +1054,20 @@ function renderQuizResults(inner, quiz) {
   actions.append(again, all);
   res.appendChild(actions);
   inner.appendChild(res);
+  const troubleSlot = qEl('div');
+  inner.appendChild(troubleSlot);
+  renderTroubles(troubleSlot);
 
   // Review every question
   inner.appendChild(qEl('div', 'qz-section', 'Review'));
   quiz.questions.forEach((q, i) => {
     const item = qEl('details', 'qz-review' + (quiz.answers[i] === q.answer ? ' ok' : ' no'));
     const sum = qEl('summary');
-    sum.append(qEl('span', 'mark', quiz.answers[i] === q.answer ? '✓' : '✗'), qEl('span', 'qt', q.q));
+    sum.append(qEl('span', 'mark', quiz.answers[i] === q.answer ? '✓' : quiz.answers[i] === -1 ? '?' : '✗'), qEl('span', 'qt', q.q));
     item.appendChild(sum);
     const body = qEl('div', 'qz-review-body');
-    if (quiz.answers[i] != null && quiz.answers[i] !== q.answer) body.appendChild(qEl('div', 'qz-picked', `You picked: ${q.options[quiz.answers[i]]}`));
+    if (quiz.answers[i] === -1) body.appendChild(qEl('div', 'qz-picked idk', 'You chose I don’t know'));
+    else if (quiz.answers[i] != null && quiz.answers[i] !== q.answer) body.appendChild(qEl('div', 'qz-picked', `You picked: ${q.options[quiz.answers[i]]}`));
     body.appendChild(qEl('div', 'qz-answer', `Answer: ${q.options[q.answer]}`));
     const ex = qEl('div', 'qz-review-expl');
     ex.innerHTML = toHtml(q.explanation || '');
@@ -1039,7 +1083,8 @@ document.addEventListener('keydown', (e) => {
   const run = state.quizRun;
   const k = e.key.toLowerCase();
   const idx = 'abcdefgh'.indexOf(k) >= 0 && k.length === 1 ? 'abcdefgh'.indexOf(k) : '12345678'.indexOf(k);
-  if (idx >= 0 && run.choose && run.quiz.questions[run.i] && idx < run.quiz.questions[run.i].options.length) { e.preventDefault(); run.choose(idx); }
+  if ((e.key === '0' || e.key === '?') && run.choose && run.quiz.questions[run.i]) { e.preventDefault(); run.choose(-1); }
+  else if (idx >= 0 && run.choose && run.quiz.questions[run.i] && idx < run.quiz.questions[run.i].options.length) { e.preventDefault(); run.choose(idx); }
   else if (e.key === 'Enter' && run.next) { e.preventDefault(); run.next(); }
   else if (e.key === 'Escape' && $('#search').classList.contains('hidden')) { e.preventDefault(); exitQuiz(); }
 });

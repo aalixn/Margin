@@ -18,6 +18,8 @@ contextBridge.exposeInMainWorld('margin', {
   deleteQuiz: (contextId, quizId) => ipcRenderer.invoke('quizzes:delete', { contextId, quizId }),
   missedCount: (contextId) => ipcRenderer.invoke('quizzes:missedCount', contextId),
   retryMissed: (contextId) => ipcRenderer.invoke('quizzes:retry', contextId),
+  quizTroubles: (contextId) => ipcRenderer.invoke('quizzes:troubles', contextId),
+  markCarded: (contextId, keys) => ipcRenderer.invoke('quizzes:carded', { contextId, keys }),
   newChat: (id) => ipcRenderer.invoke('chats:new', id),
   openChat: (id, chatId) => ipcRenderer.invoke('chats:open', { id, chatId }),
   deleteChat: (id, chatId) => ipcRenderer.invoke('chats:delete', { id, chatId }),

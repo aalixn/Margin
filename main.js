@@ -509,6 +509,25 @@ function registerIpc() {
     }
     return [...latest.values()].filter((x) => !x.right).map((x) => x.q);
   };
+  // Questions you've got wrong at least twice (and haven't made cards for yet)
+  const qKey = (text) => String(text || '').toLowerCase().replace(/\s+/g, ' ').trim();
+  ipcMain.handle('quizzes:troubles', (_e, contextId) => {
+    const carded = new Set(store.readCarded(contextId));
+    const seen = new Map();
+    for (const qz of store.readQuizzes(contextId)) {
+      qz.questions.forEach((q, i) => {
+        const a = qz.answers?.[i];
+        if (a == null) return;
+        const k = qKey(q.q);
+        const v = seen.get(k) || { key: k, q: q.q, answer: q.options[q.answer], explanation: q.explanation || '', misses: 0 };
+        if (a !== q.answer && a !== -1) v.misses++; // "I don't know" isn't a wrong answer
+        seen.set(k, v);
+      });
+    }
+    return [...seen.values()].filter((v) => v.misses >= 2 && !carded.has(v.key)).sort((a, b) => b.misses - a.misses);
+  });
+  ipcMain.handle('quizzes:carded', (_e, { contextId, keys }) => { store.addCarded(contextId, (keys || []).map(qKey)); return true; });
+
   ipcMain.handle('quizzes:missedCount', (_e, contextId) => missedQuestions(store.readQuizzes(contextId)).length);
   ipcMain.handle('quizzes:retry', (_e, contextId) => {
     const quizzes = store.readQuizzes(contextId);
