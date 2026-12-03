@@ -8,6 +8,7 @@ const { Store } = require('./lib/store');
 const { scanLibrary } = require('./lib/library');
 const { extractSlides, slidesAsPromptText, deepSourceFile, readDeep, writeDeep } = require('./lib/slides');
 const ai = require('./lib/ai');
+const cards = require('./lib/cards');
 
 let win;
 let quickWin = null;
@@ -397,6 +398,63 @@ function registerIpc() {
     } finally {
       running.delete(requestId);
     }
+  });
+
+  // AnkiPapers notes (personal edition only)
+  const cardNoteFor = (contextId) => {
+    if (store.edition === 'public') return null;
+    const ctx = findContext(contextId);
+    if (!ctx || ctx.kind !== 'lecture') return null;
+    const note = cards.findCardNote(ctx.course.path, ctx.lectures[0].number);
+    return note ? { ctx, note } : null;
+  };
+  const plainAnswer = (t) => String(t || '').replace(/<\/?(lec|add)>/g, '').trim();
+
+  ipcMain.handle('cards:note', (_e, contextId) => {
+    const found = cardNoteFor(contextId);
+    if (!found) return null;
+    const text = fs.readFileSync(found.note.path, 'utf8');
+    return { name: found.note.name, count: cards.existingCards(text).count };
+  });
+
+  ipcMain.handle('cards:suggest', async (_e, { requestId, contextId, question, answer }) => {
+    const found = cardNoteFor(contextId);
+    if (!found) throw new Error('No AnkiPapers note found for this lecture.');
+    const { ctx, note } = found;
+    const text = fs.readFileSync(note.path, 'utf8');
+    const sections = cards.headings(text).filter((h) => h.level >= 2).map((h) => h.text);
+    const opts = aiOptions();
+    const controller = new AbortController();
+    if (requestId) running.set(requestId, controller);
+    try {
+      const system = await systemFor(ctx);
+      const out = await ai.cards({
+        ...opts, system, signal: controller.signal,
+        question: String(question || '').slice(0, 2000), answer: plainAnswer(answer).slice(0, 12000),
+        sections, existing: cards.existingCards(text).text, images: cards.slideImages(note, ctx.lectures[0].number),
+      });
+      const { block, fixes } = cards.cleanBlock(out.cards, note);
+      return { note: note.name, sections, section: sections.includes(out.section) ? out.section : null, cards: block, count: cards.countCards(block), fixes };
+    } catch (err) {
+      const msg = ai.friendlyError(err, opts.provider);
+      throw cleanError(msg || 'Stopped.');
+    } finally {
+      if (requestId) running.delete(requestId);
+    }
+  });
+
+  ipcMain.handle('cards:add', (_e, { contextId, section, cards: block }) => {
+    const found = cardNoteFor(contextId);
+    if (!found) throw new Error('No AnkiPapers note found for this lecture.');
+    const { block: clean } = cards.cleanBlock(block, found.note);
+    if (!cards.countCards(clean)) throw new Error('There are no cards to add.');
+    const r = cards.addToNote(found.note, section || null, clean, path.join(store.dataDir, 'card-backups'));
+    return { ...r, note: found.note.name };
+  });
+
+  ipcMain.handle('cards:reveal', (_e, contextId) => {
+    const found = cardNoteFor(contextId);
+    if (found) shell.showItemInFolder(found.note.path);
   });
 
   ipcMain.handle('quick:context', async () => {
