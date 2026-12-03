@@ -1,11 +1,14 @@
 // The floating quick-ask bar. Questions go into the same conversation as the main window.
 import { StreamRenderer } from './render.js';
+import { openCardsPanel } from './cards-editor.js';
 
 const api = window.margin;
 const $ = (s) => document.querySelector(s);
 let ctx = null;
 let active = null; // { id, renderer }
 let attachments = [];
+let last = null; // { question, answer, contextId } of the answer on show, for card drafts
+let cardNote = null;
 
 function renderAttach() {
   const box = $('#qattach');
@@ -23,7 +26,7 @@ function renderAttach() {
 
 function fit() {
   const h = $('#panel').getBoundingClientRect().height;
-  api.quickResize(Math.ceil(h) + 2);
+  api.quickResize(Math.ceil(h) + 2, document.body.classList.contains('q-cards'));
 }
 new ResizeObserver(fit).observe($('#panel'));
 
@@ -39,7 +42,40 @@ async function refreshContext() {
   $('#qctx').textContent = ctx ? ctx.label + (ctx.slide ? ` · slide ${ctx.slide}` : '') : 'No lecture open';
   $('#qin').placeholder = ctx ? 'Ask a question…' : 'Open a lecture in Margin first';
   $('#qin').disabled = !ctx;
+  cardNote = ctx ? await api.cardNote(ctx.id).catch(() => null) : null;
+  showCardsBtn();
 }
+
+// ---------- Card drafts for the answer on show (same editor as the main window) ----------
+function showCardsBtn() {
+  $('#qcards').classList.toggle('hidden', !(cardNote && last?.answer && !active && last.contextId === ctx?.id));
+  if (cardNote) $('#qcards').title = `Make Anki Papers cards for “${cardNote.name}”`;
+}
+function openCards() {
+  if (!last?.answer || !cardNote) return;
+  const host = $('#qcards-host');
+  host.innerHTML = '';
+  host.classList.remove('hidden');
+  document.body.classList.add('q-cards');
+  openCardsPanel({ el: host }, {
+    api, contextId: last.contextId, question: last.question, answer: last.answer, noteName: cardNote.name,
+    cleanErr: (e) => String(e?.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''),
+    onClose: closeCards,
+  });
+  fit();
+}
+function closeCards() {
+  document.body.classList.remove('q-cards');
+  const host = $('#qcards-host');
+  host.classList.add('hidden');
+  host.innerHTML = '';
+  fit();
+  $('#qin').focus();
+}
+const closeOpenCards = () => { const p = $('#qcards-host .cards-panel'); if (p?.close) p.close(); else closeCards(); };
+$('#qcards').addEventListener('click', openCards);
+document.documentElement.style.setProperty('--qmax', Math.round(screen.availHeight * 0.85) + 'px');
+new ResizeObserver(fit).observe($('#qcards-host'));
 
 api.onQuickShown(async () => {
   await Promise.all([applySettings(), refreshContext()]);
@@ -51,6 +87,9 @@ api.onQuickShown(async () => {
 async function ask(question) {
   question = question.trim();
   if (!question || !ctx || active) return;
+  if (document.body.classList.contains('q-cards')) closeOpenCards();
+  last = { question, answer: '', contextId: null };
+  showCardsBtn();
   $('#qbody').classList.remove('hidden');
   $('#qq').textContent = question;
   const imgs = attachments.slice();
@@ -75,6 +114,7 @@ async function ask(question) {
     else if (r?.image) { imgs.unshift(r.image); screenShot = true; }
   }
   if (active?.id !== requestId) return; // stopped meanwhile
+  last.contextId = ctx.id;
   $('#qstatus').textContent = 'Thinking…';
   try {
     await api.ask({ requestId, contextId: ctx.id, question, images: imgs, screenShot });
@@ -88,11 +128,13 @@ api.onDelta(({ requestId, text }) => {
   if (active?.id !== requestId) return;
   if (!active.started) { active.started = true; $('#qans').innerHTML = ''; $('#qstatus').textContent = ''; }
   active.renderer.push(text);
+  if (last) last.answer += text;
 });
 api.onDone(({ requestId }) => {
   if (active?.id !== requestId) return;
   active = null;
   $('#qstatus').textContent = 'Saved to this lecture’s conversation';
+  showCardsBtn();
 });
 api.onError(({ requestId, message }) => {
   if (active?.id !== requestId) return;
@@ -106,6 +148,7 @@ $('#qin').addEventListener('keydown', (e) => {
 });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
+    if (document.body.classList.contains('q-cards')) { e.preventDefault(); closeOpenCards(); return; }
     if (active?.syncing) { active = null; $('#qstatus').textContent = ''; $('#qans').textContent = 'Stopped.'; }
     else if (active) api.stop(active.id);
     else api.quickHide();

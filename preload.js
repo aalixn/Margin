@@ -41,7 +41,7 @@ contextBridge.exposeInMainWorld('margin', {
   hotkeyStatus: () => ipcRenderer.invoke('hotkey:status'),
   pauseHotkey: (p) => ipcRenderer.invoke('hotkey:pause', p),
   quickContext: () => ipcRenderer.invoke('quick:context'),
-  quickResize: (h) => ipcRenderer.invoke('quick:resize', h),
+  quickResize: (h, tall) => ipcRenderer.invoke('quick:resize', h, tall),
   quickHide: () => ipcRenderer.invoke('quick:hide'),
   quickOpenMain: () => ipcRenderer.invoke('quick:openMain'),
   onQuickShown: (fn) => ipcRenderer.on('quick:shown', () => fn()),

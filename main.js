@@ -794,10 +794,12 @@ function registerIpc() {
   });
   ipcMain.handle('follow:stop', () => { follower?.stop(); return true; });
   ipcMain.handle('follow:openSettings', () => shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture'));
-  ipcMain.handle('quick:resize', (_e, height) => {
+  ipcMain.handle('quick:resize', (_e, height, tall) => {
     if (!quickWin || quickWin.isDestroyed()) return;
     const [w] = quickWin.getSize();
-    quickWin.setSize(w, Math.max(60, Math.min(Math.round(height), 560)), false);
+    // Card drafts get most of the screen's height; answers stay compact
+    const max = tall ? Math.round(screen.getDisplayMatching(quickWin.getBounds()).workArea.height * 0.85) : 560;
+    quickWin.setSize(w, Math.max(60, Math.min(Math.round(height), max)), false);
   });
   ipcMain.handle('quick:hide', () => hideQuick());
   ipcMain.handle('hotkey:status', () => ({ key: store.readSettings().hotkey, registered: !!currentHotkey }));

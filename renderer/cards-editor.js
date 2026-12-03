@@ -94,7 +94,7 @@ function toggleBlank(editor, linked) {
 }
 
 // ---------- the panel ----------
-export function openCardsPanel(turn, { api, contextId, question, answer, noteName, cleanErr, onAdded }) {
+export function openCardsPanel(turn, { api, contextId, question, answer, noteName, cleanErr, onAdded, onClose }) {
   if (turn.el.querySelector('.cards-panel')) return;
   const panel = el('div', 'cards-panel');
   const head = el('div', 'cp-head');
@@ -121,9 +121,11 @@ export function openCardsPanel(turn, { api, contextId, question, answer, noteNam
   let images = {};
   const cards = [];
 
-  closeBtn.onclick = () => panel.remove();
+  const close = () => { panel.remove(); onClose?.(); };
+  panel.close = close;
+  closeBtn.onclick = close;
   const cancel = el('button', 'cp-cancel', 'Cancel');
-  cancel.onclick = () => { if (loading) api.stop(requestId); panel.remove(); };
+  cancel.onclick = () => { if (loading) api.stop(requestId); close(); };
   head.appendChild(cancel);
 
   const ready = (c) => (c.type === 'cloze' ? [...c.ed.querySelectorAll('mark.blank')].some((m) => m.textContent.trim()) : textOf(c.front) && textOf(c.back));

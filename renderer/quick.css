@@ -32,3 +32,10 @@ body.quick { display: block; background: transparent; overflow: hidden; padding:
 #qimgs { margin: 0 0 8px; }
 #qimgs:empty { display: none; }
 #qimgs img { height: 48px; }
+
+.qfoot-btns { display: flex; gap: 16px; }
+/* Card drafts take over the bar; the answer comes back when you close them */
+#qbody, #qcards-host { transition: opacity .18s ease; }
+body.q-cards #qbody { display: none; }
+#qcards-host { border-top: 1px solid var(--line); padding: 12px 16px 12px; max-height: calc(var(--qmax, 760px) - 66px); overflow-y: auto; animation: fade .22s ease; }
+#qcards-host .cards-panel { margin: 0; border: 0; padding: 0; background: none; box-shadow: none; }
