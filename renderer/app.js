@@ -220,7 +220,7 @@ function setComposerEnabled(on) {
 }
 
 function updateSendState() {
-  const busy = !!state.activeRequest;
+  const busy = !!state.activeRequest || !!state.syncing;
   $('#send').classList.toggle('hidden', busy);
   $('#stop').classList.toggle('hidden', !busy);
   $('#send').disabled = busy || !state.ctxId || !$('#question').value.trim();
@@ -858,15 +858,24 @@ function speakAnswer(turnEl, btn) {
 
 
 // replace: { turn, index } re-answers an earlier question in place (used by "More detail")
-async function askQuestion(question, kind, { model, replace, depth, quote } = {}) {
+async function askQuestion(question, kind, { model, replace, depth, quote, screen } = {}) {
   question = question.trim();
-  if (!question || !state.ctxId || state.activeRequest) return;
+  if (!question || !state.ctxId || state.activeRequest || state.syncing) return;
   hideNotice();
   if (!replace) { $('#question').value = ''; autoGrow(); }
 
   const images = replace ? [] : state.attachments.slice();
-  const slideAtAsk = state.slide;
   if (!replace) { state.attachments = []; renderAttachments(); }
+  let screenShot = false;
+  if (screen && !replace && trackMode() === 'ask' && state.ctx?.kind === 'lecture') {
+    state.syncing = true;
+    updateSendState();
+    try {
+      const shot = await syncToScreen();
+      if (shot) { images.unshift(shot); screenShot = true; }
+    } finally { state.syncing = false; }
+  }
+  const slideAtAsk = screenShot ? null : state.slide;
   const turn = replace ? replace.turn : addTurn(question, false, { images: images.map((i) => i.thumb), slide: slideAtAsk, quote });
   if (replace) turn.el.querySelector('.turn-actions')?.remove();
   waitingMessages(turn.answer, { images: images.length > 0, quote: !!quote, deep: state.ctx?.lectures?.some((l) => l.deep === 'done'), scope: isScope(), more: !!replace });
@@ -911,7 +920,7 @@ async function askQuestion(question, kind, { model, replace, depth, quote } = {}
   updateSendState();
 
   try {
-    await api.ask({ requestId, contextId, question, kind, model, quote, depth: replace ? 'full' : depth, replaceIndex: replace?.index, images: images.map(({ mediaType, data, thumb }) => ({ mediaType, data, thumb })) });
+    await api.ask({ requestId, contextId, question, kind, model, quote, screenShot, depth: replace ? 'full' : depth, replaceIndex: replace?.index, images: images.map(({ mediaType, data, thumb }) => ({ mediaType, data, thumb })) });
   } catch (e) {
     state.activeRequest?.onError(cleanErr(e));
     finish(requestId);
@@ -1313,7 +1322,7 @@ function renderAttachments() {
     const t = document.createElement('div');
     t.innerHTML = '<strong></strong><span></span>';
     t.querySelector('strong').textContent = `Slide ${state.slide}`;
-    t.querySelector('span').textContent = followOn() ? 'following your screen' : '“this slide” means this one';
+    t.querySelector('span').textContent = followOn() ? 'following your screen' : trackMode() === 'ask' ? 'checks your screen when you ask' : '“this slide” means this one';
     chip.appendChild(t);
     const x = document.createElement('button');
     x.className = 'x';
@@ -1405,7 +1414,30 @@ $('#mic-btn').addEventListener('click', async () => {
 // ---------------------------------------------------------------------------
 const deck = new SlideDeck();
 let thumbObserver = null;
-const followOn = () => localStorage.getItem('autoFollow') === '1';
+// Slide tracking (Settings): 'ask' looks at the screen once per question, 'follow' watches it, 'off' does neither
+const trackMode = () => state.settings?.slideTracking || 'ask';
+const followOn = () => trackMode() === 'follow';
+
+// Before a question: read the screen once and jump to that slide (switching lecture if needed).
+// Returns a screenshot to send along when no slide matched clearly, otherwise null.
+async function syncToScreen() {
+  const hint = $('.hint-text');
+  const before = hint.textContent;
+  hint.textContent = 'Looking at your screen…';
+  try {
+    const r = await api.screenSync(state.ctxId);
+    if (r?.error === 'permission') {
+      showNotice('To check which slide you’re on, Margin needs Screen Recording permission: System Settings → Privacy & Security → Screen & System Audio Recording. Then quit and reopen Margin.');
+      return null;
+    }
+    if (r?.n) {
+      if (r.contextId !== state.ctxId) await openContext(r.contextId);
+      if (state.ctxId === r.contextId) { state.slide = r.n; renderAttachments(); }
+      return null;
+    }
+    return r?.image ? { ...r.image, screen: true } : null;
+  } catch { return null; } finally { hint.textContent = before; }
+}
 
 async function setupSlides() {
   const isLecture = state.ctx?.kind === 'lecture';
@@ -1415,6 +1447,7 @@ async function setupSlides() {
   updateTuck(!isLecture || !state.slidesOpen ? 0 : $('#slides-panel').getBoundingClientRect().width);
   if (!isLecture) { deck.close(); api.stopFollow(); return; }
   if (followOn()) startFollowing(); else api.stopFollow();
+  if (trackMode() === 'ask') api.screenPrepare(state.ctxId); // gets the course's slide text ready
   $('#follow-toggle').checked = followOn();
   if (!state.slidesOpen) return;
   const id = state.ctxId;
@@ -1641,8 +1674,8 @@ async function startFollowing() {
   const r = await api.startFollow(state.ctxId);
   showFollowStatus(r.status);
 }
-$('#follow-toggle').addEventListener('change', (e) => {
-  localStorage.setItem('autoFollow', e.target.checked ? '1' : '0');
+$('#follow-toggle').addEventListener('change', async (e) => {
+  await saveAndApply({ slideTracking: e.target.checked ? 'follow' : 'ask' });
   if (e.target.checked) startFollowing(); else { api.stopFollow(); showFollowStatus('off'); }
   renderAttachments();
 });
@@ -1684,8 +1717,10 @@ function askFromComposer() {
   if (!q.trim() || state.activeRequest) return;
   const quote = state.quote;
   clearQuote();
-  askQuestion(q, undefined, { quote });
+  askQuestion(q, undefined, { quote, screen: !quote });
 }
+// The quick-ask bar found you on a slide of another lecture: follow it here too
+api.onContextSwitch(({ contextId }) => { if (contextId !== state.ctxId && !state.activeRequest && !state.syncing) openContext(contextId); });
 $('#stop').addEventListener('click', stop);
 document.addEventListener('keydown', (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); $('#question').focus(); }
@@ -2090,6 +2125,12 @@ function applySettings() {
   $('#set-hotkey').textContent = prettyKey(s.hotkey);
   $('#set-hotkey-off').classList.toggle('hidden', s.hotkey === 'off');
   document.querySelectorAll('#set-style button').forEach((b) => b.classList.toggle('on', b.dataset.value === s.answerStyle));
+  document.querySelectorAll('#set-tracking button').forEach((b) => b.classList.toggle('on', b.dataset.value === (s.slideTracking || 'ask')));
+  $('#tracking-help').textContent = {
+    off: 'Margin only uses the slide you pick in the slides panel.',
+    ask: 'Each time you ask, Margin reads your screen once (on this Mac) and jumps to the slide you’re on, even in another lecture. If it can’t tell, it sends Claude a screenshot instead.',
+    follow: 'Margin keeps watching your screen every few seconds and follows along. Uses more battery.',
+  }[s.slideTracking || 'ask'];
 }
 
 function fmtTokens(n) { return n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? Math.round(n / 1e3) + 'k' : String(n || 0); }
@@ -2170,6 +2211,12 @@ $('#set-model').addEventListener('change', (e) => saveAndApply({ model: e.target
 $('#set-colours').addEventListener('change', (e) => saveAndApply({ colours: e.target.checked }));
 $('#set-autodeep').addEventListener('change', (e) => saveAndApply({ autoDeep: e.target.checked }));
 $('#set-style').addEventListener('click', (e) => { if (e.target.dataset.value) saveAndApply({ answerStyle: e.target.dataset.value }); });
+$('#set-tracking').addEventListener('click', async (e) => {
+  if (!e.target.dataset.value) return;
+  await saveAndApply({ slideTracking: e.target.dataset.value });
+  if (state.ctx?.kind === 'lecture') setupSlides(); // start or stop watching right away
+  renderAttachments();
+});
 
 // ---------- Recording the quick-ask shortcut ----------
 function prettyKey(acc) {

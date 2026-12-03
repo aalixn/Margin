@@ -1,4 +1,10 @@
-## What's new in 1.2.2
+## What's new in 1.3.0
+
+- **Margin checks which slide you're on when you ask.** Each question (in the main window or the quick-ask bar) reads your screen once, on your Mac, and jumps to that slide, switching lecture if needed. If it can't tell, it sends Claude a screenshot so "this slide" still works. Choose **Off / When I ask / Auto-follow** in Settings.
+- **Smaller download:** about 130 MB of unused files trimmed from the app.
+- Auto-follow uses a lighter text reader.
+
+## New in 1.2.2
 
 - **Auto-follow reads the screen more sharply**, so it keeps up with lectures playing in a small window.
 - **Clearer message when macOS blocks your slides folder** (this can happen after updating): it tells you which setting to turn on instead of showing a raw error.

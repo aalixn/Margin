@@ -59,13 +59,25 @@ async function ask(question) {
   $('#qimgs').innerHTML = '';
   for (const a of imgs) { const im = document.createElement('img'); im.src = a.thumb; $('#qimgs').appendChild(im); }
   $('#qans').innerHTML = '<div class="thinking"><i></i><i></i><i></i></div>';
-  $('#qstatus').textContent = 'Thinking…';
   $('#qin').value = '';
   const requestId = crypto.randomUUID();
   const renderer = new StreamRenderer($('#qans'));
   active = { id: requestId, renderer, started: false };
+  // Read the screen once to find the slide you're on (Settings → Which slide you're on: When I ask)
+  let screenShot = false;
+  const s = await api.getSettings();
+  if ((s.slideTracking || 'ask') === 'ask') {
+    $('#qstatus').textContent = 'Looking at your screen…';
+    active.syncing = true;
+    const r = await api.screenSync(ctx.id).catch(() => null);
+    if (active) active.syncing = false;
+    if (r?.n) await refreshContext();
+    else if (r?.image) { imgs.unshift(r.image); screenShot = true; }
+  }
+  if (active?.id !== requestId) return; // stopped meanwhile
+  $('#qstatus').textContent = 'Thinking…';
   try {
-    await api.ask({ requestId, contextId: ctx.id, question, images: imgs });
+    await api.ask({ requestId, contextId: ctx.id, question, images: imgs, screenShot });
   } catch (e) {
     $('#qans').textContent = String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
     active = null;
@@ -94,7 +106,8 @@ $('#qin').addEventListener('keydown', (e) => {
 });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
-    if (active) api.stop(active.id);
+    if (active?.syncing) { active = null; $('#qstatus').textContent = ''; $('#qans').textContent = 'Stopped.'; }
+    else if (active) api.stop(active.id);
     else api.quickHide();
   }
 });

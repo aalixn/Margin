@@ -1,7 +1,7 @@
 const { app, BrowserWindow, ipcMain, dialog, shell, nativeTheme, globalShortcut, Notification, screen, nativeImage, Menu, powerMonitor } = require('electron');
 const os = require('os');
 const { execFile } = require('child_process');
-const { Follower } = require('./lib/follow');
+const { Follower, ScreenReader, screenPermission, rankSlides, buildIndex } = require('./lib/follow');
 const path = require('path');
 const fs = require('fs');
 const { Store } = require('./lib/store');
@@ -15,6 +15,7 @@ let win;
 let quickWin = null;
 let currentSlide = null; // { contextId, n, auto } — the slide you're looking at, shared by both windows
 let follower = null;
+let screenReader = null;
 let store;
 const running = new Map(); // requestId -> AbortController
 
@@ -357,7 +358,6 @@ function registerIpc() {
     return describeContext(ctx);
   });
 
-  ipcMain.handle('context:clear', (_e, id) => { store.clearHistory(id); return true; });
 
   // "Show me where": match answer text to slides (on this Mac, no Claude call)
   const whereIndexes = new Map();
@@ -462,7 +462,7 @@ function registerIpc() {
     return true;
   });
 
-  ipcMain.handle('ask', async (event, { requestId, contextId, question, kind, model: modelOverride, replaceIndex, images, depth, quote }) => {
+  ipcMain.handle('ask', async (event, { requestId, contextId, question, kind, model: modelOverride, replaceIndex, images, depth, quote, screenShot }) => {
     const ctx = findContext(contextId);
     if (!ctx) throw new Error('Lecture not found.');
     let display = question;
@@ -477,7 +477,9 @@ function registerIpc() {
     const opts = aiOptions();
     if (modelOverride && ai.MODELS[modelOverride]) opts.model = modelOverride;
     images = (Array.isArray(images) ? images : []).filter((i) => i && /^image\/(jpeg|png|gif|webp)$/.test(i.mediaType) && typeof i.data === 'string' && i.data.length < 7_000_000).slice(0, 4);
-    const slideN = kind !== 'plan' && ctx.kind === 'lecture' && currentSlide?.contextId === contextId ? currentSlide.n : null;
+    // screenShot: Margin couldn't tell which slide you're on, so the first image is your screen instead
+    screenShot = !!screenShot && images.length > 0;
+    const slideN = !screenShot && kind !== 'plan' && ctx.kind === 'lecture' && currentSlide?.contextId === contextId ? currentSlide.n : null;
     const chatId = store.currentChat(contextId); // answers land in the chat they were asked in
     const fullHistory = store.readHistory(contextId, chatId);
     // "More detail" re-answers an earlier question with a stronger model, replacing that answer
@@ -499,7 +501,8 @@ function registerIpc() {
         question,
         images,
         depth: kind === 'plan' || depth === 'full' ? 'full' : 'brief',
-        slideNote: slideN ? `[I'm looking at slide ${slideN} of this lecture right now (its content is under "--- Slide ${slideN} ---"). "This slide", "this" or "here" means that slide. Don't mention the slide number in your answer.]` : null,
+        slideNote: slideN ? `[I'm looking at slide ${slideN} of this lecture right now (its content is under "--- Slide ${slideN} ---"). "This slide", "this" or "here" means that slide. Don't mention the slide number in your answer.]`
+          : screenShot ? '[The first image is a screenshot of my screen right now: the lecture slide I\'m looking at is on it (in my notes app or a lecture recording). "This slide", "this" or "here" means that slide; find it in the lecture and answer from it. Don\'t mention the screenshot.]' : null,
         signal: controller.signal,
         onModel: (mdl) => { usedModel = mdl; send('ask:model', { model: mdl }); },
         onUsage: (u) => { recordUsage(u); usedTokens = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.output_tokens || 0); },
@@ -736,7 +739,7 @@ function registerIpc() {
     const pages = (await extractSlides(ctx.lectures[0].slidesPath, store.cacheDir)).pages;
     if (!follower) {
       follower = new Follower({
-        getMaskWindows: () => process.env.MARGIN_TEST_NOMASK ? [] : BrowserWindow.getAllWindows().filter((w) => w.isVisible() && !w.isMinimized()).map((w) => w.getBounds()),
+        getMaskWindows: marginWindowRects,
         onSlide: (n) => setCurrentSlide(follower.contextId, n, true),
         onStatus: (status) => sendAll('follow:status', { status }),
         debugDir: store.dataDir,
@@ -745,6 +748,49 @@ function registerIpc() {
     follower.contextId = contextId;
     await follower.start(pages);
     return { status: follower.status };
+  });
+  // Look at the screen once (when you ask) and jump to the slide you're on, in any lecture of the course
+  ipcMain.handle('screen:prepare', (_e, contextId) => { const ctx = findContext(contextId); if (ctx?.kind === 'lecture') courseIndex(ctx.course).catch(() => {}); return true; });
+  ipcMain.handle('screen:sync', async (event, contextId) => {
+    const ctx = findContext(contextId);
+    if (!ctx || ctx.kind !== 'lecture') return { skipped: true };
+    const perm = screenPermission();
+    if (perm === 'denied' || perm === 'restricted') return { error: 'permission' };
+    screenReader ||= new ScreenReader({ getMaskWindows: marginWindowRects });
+    const [shots, index] = await Promise.all([screenReader.captureAll(), courseIndex(ctx.course)]);
+    const visible = shots.filter((x) => x.visible > 0.15);
+    const log = { time: new Date().toISOString(), permission: perm, displays: shots.map((x) => Math.round(x.visible * 100) + '% visible') };
+    const finish = (result) => { try { fs.writeFileSync(path.join(store.dataDir, 'screen-check.json'), JSON.stringify({ ...log, result: { ...result, image: result.image ? '(screenshot sent to Claude)' : undefined } }, null, 1)); } catch {} return result; };
+    if (!visible.length) return finish({ hidden: true }); // Margin covers the whole screen
+    let best = null;
+    for (const shot of visible.slice(0, 2)) {
+      const text = await screenReader.ocr(shot.img.toPNG());
+      const ranked = rankSlides(index.index, text);
+      log.words = (log.words || 0) + text.split(/\s+/).filter(Boolean).length;
+      if (ranked[0] && (!best || ranked[0].score > best.ranked[0].score)) best = { shot, ranked };
+    }
+    const top = best?.ranked[0];
+    const second = best?.ranked[1];
+    let pick = top;
+    // A near-tie with a slide from the lecture you already have open goes to that lecture
+    if (top && index.slides[top.i].lectureId !== contextId) {
+      const here = best.ranked.find((r) => index.slides[r.i].lectureId === contextId);
+      if (here && here.score >= top.score - 0.05) pick = here;
+    }
+    const margin = top ? top.score - (second?.score || 0) : 0;
+    const confident = pick && pick.score >= 0.4 && (margin >= 0.08 || pick.score >= 0.65 || pick !== top);
+    log.best = best ? best.ranked.slice(0, 3).map((r) => ({ ...index.slides[r.i], score: +r.score.toFixed(2) })) : [];
+    if (!confident) {
+      const image = imageForClaude((best?.shot || visible[0]).img);
+      return finish(image ? { unsure: true, image } : { unsure: true });
+    }
+    const { lectureId, n } = index.slides[pick.i];
+    if (lectureId !== contextId) {
+      store.saveSettings({ lastLectureId: lectureId });
+      if (win && !win.isDestroyed() && event.sender !== win.webContents) win.webContents.send('context:switch', { contextId: lectureId });
+    }
+    setCurrentSlide(lectureId, n, true);
+    return finish({ contextId: lectureId, n, switched: lectureId !== contextId });
   });
   ipcMain.handle('follow:stop', () => { follower?.stop(); return true; });
   ipcMain.handle('follow:openSettings', () => shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture'));
@@ -956,6 +1002,34 @@ function setCurrentSlide(contextId, n, auto) {
   currentSlide = n ? { contextId, n, auto } : null;
   sendAll('slide:changed', { contextId, n: n || null, auto: !!auto });
   return currentSlide;
+}
+
+function marginWindowRects() {
+  if (process.env.MARGIN_TEST_NOMASK) return [];
+  return BrowserWindow.getAllWindows().filter((w) => w.isVisible() && !w.isMinimized()).map((w) => w.getBounds());
+}
+
+// Slide text of every lecture in a course, as one index, so the screen can be matched to any of them.
+// Rebuilt only when a lecture's PDF changes.
+const courseIndexes = new Map(); // course path -> { key, value: Promise }
+function courseIndex(course) {
+  const lectures = course.lectures.filter((l) => l.slidesPath);
+  const key = lectures.map((l) => { try { return l.slidesPath + ':' + fs.statSync(l.slidesPath).mtimeMs; } catch { return l.slidesPath; } }).join('|');
+  const hit = courseIndexes.get(course.path);
+  if (hit && hit.key === key) return hit.value;
+  const value = (async () => {
+    const pages = [];
+    const slides = [];
+    for (const l of lectures) {
+      let ps = [];
+      try { ps = (await extractSlides(l.slidesPath, store.cacheDir)).pages || []; } catch { continue; }
+      ps.forEach((p, i) => { pages.push(p); slides.push({ lectureId: l.id, n: i + 1 }); });
+    }
+    return { index: buildIndex(pages), slides };
+  })();
+  value.catch(() => courseIndexes.delete(course.path));
+  courseIndexes.set(course.path, { key, value });
+  return value;
 }
 
 // Screenshots go to Claude as JPEGs, scaled down to what Claude actually uses (smaller = fewer tokens)

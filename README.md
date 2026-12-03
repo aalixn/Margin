@@ -26,7 +26,8 @@ Answers are colour-coded so you always know where the information came from:
 - **Quick ask (⌥ Space):** ask from anywhere, even over a full-screen lecture video.
 - **Ask about your screen:** drag a box around a diagram or equation and ask about it.
 - **Dictation:** ask out loud with macOS dictation.
-- **Slides beside the chat:** drag the panel wider for a grid or a big view of the current slide. Click a slide to ask about it, or turn on **auto-follow** to keep up with the lecture you're watching (it runs on your Mac and sends nothing anywhere).
+- **Slides beside the chat:** drag the panel wider for a grid or a big view of the current slide. Click a slide to ask about it.
+- **Knows which slide you're on:** when you ask, Margin reads your screen once (on your Mac) and jumps to the slide you're looking at, in your notes app or a lecture recording, even if it's from another lecture. Prefer it hands-free? Switch to **auto-follow** in Settings.
 - **Show me where:** jump from an answer to the slides it came from.
 - **Highlight to ask:** select part of an answer to ask about just that.
 - **Read aloud** with your Mac's voices, and **focus mode** (⌘.) to hide the side panels.
