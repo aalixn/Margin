@@ -1310,15 +1310,44 @@ const slidesMax = () => Math.max(SLIDES_MIN, Math.min(980, window.innerWidth - 6
 let stageN = null;
 let stageTimer = null;
 function slidesMode(w) { return w < 330 ? 'list' : w < 560 ? 'grid' : 'stage'; }
+function gridColumns() {
+  const list = $('#slides-list');
+  return getComputedStyle(list).gridTemplateColumns.split(' ').filter(Boolean).length;
+}
+// Thumbnails glide to their new places when the grid gains or loses a column
+function flipThumbs(change) {
+  const thumbs = [...document.querySelectorAll('#slides-list .slide-thumb')];
+  const list = $('#slides-list');
+  const top = list.scrollTop, h = list.clientHeight;
+  const visible = thumbs.filter((t) => t.offsetTop + t.offsetHeight > top - 200 && t.offsetTop < top + h + 200);
+  const before = new Map(visible.map((t) => [t, t.getBoundingClientRect()]));
+  change();
+  for (const [t, r] of before) {
+    const n = t.getBoundingClientRect();
+    const dx = r.left - n.left, dy = r.top - n.top, sx = r.width / (n.width || 1);
+    if (Math.abs(dx) < 1 && Math.abs(dy) < 1 && Math.abs(sx - 1) < 0.01) continue;
+    t.animate([{ transform: `translate(${dx}px, ${dy}px) scale(${sx})`, transformOrigin: 'top left' }, { transform: 'none', transformOrigin: 'top left' }], { duration: 260, easing: 'cubic-bezier(.2,.7,.2,1)' });
+  }
+}
+let lastCols = 0;
 function applySlidesWidth(w, save) {
   const panel = $('#slides-panel');
   w = Math.round(Math.min(slidesMax(), Math.max(SLIDES_MIN, w)));
-  panel.style.width = `${w}px`;
   const mode = slidesMode(w);
-  const changed = panel.dataset.mode !== mode;
-  panel.dataset.mode = mode;
+  const apply = () => { panel.style.width = `${w}px`; panel.dataset.mode = mode; };
+  const colsBefore = lastCols || gridColumns();
+  apply();
+  const cols = gridColumns();
+  if (cols !== colsBefore && !panel.classList.contains('hidden')) {
+    // undo, then redo inside FLIP so the move animates
+    panel.style.width = `${Math.round(parseFloat(panel.dataset.prevW || w))}px`;
+    panel.dataset.mode = slidesMode(parseFloat(panel.dataset.prevW || w));
+    flipThumbs(apply);
+  }
+  lastCols = cols;
+  panel.dataset.prevW = String(w);
   if (save) localStorage.setItem('slidesWidth', String(w));
-  if (mode === 'stage') { clearTimeout(stageTimer); stageTimer = setTimeout(renderStage, changed ? 0 : 120); }
+  if (mode === 'stage' && (!document.body.classList.contains('resizing') || !$('#stage-canvas').width)) { clearTimeout(stageTimer); stageTimer = setTimeout(renderStage, 60); }
   return w;
 }
 async function renderStage() {
@@ -1331,12 +1360,22 @@ async function renderStage() {
   const width = $('#slides-stage').clientWidth;
   if (canvas._key === `${deck.id}|${n}|${width}`) return;
   canvas._key = `${deck.id}|${n}|${width}`;
+  const slideChanged = canvas._n !== n;
+  canvas._n = n;
   const off = document.createElement('canvas');
   await deck.render(n, off, width).catch(() => {});
   if (canvas._key !== `${deck.id}|${n}|${width}`) return;
+  const frame = canvas.parentElement;
+  if (slideChanged && canvas.width) {
+    // keep a picture of the old slide on top and fade it out
+    const ghost = document.createElement('img');
+    ghost.className = 'stage-ghost';
+    ghost.src = canvas.toDataURL();
+    frame.appendChild(ghost);
+    ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 220, easing: 'ease-out' }).onfinish = () => ghost.remove();
+  }
   canvas.width = off.width; canvas.height = off.height; canvas.style.aspectRatio = off.style.aspectRatio;
   canvas.getContext('2d').drawImage(off, 0, 0);
-  $('#slides-stage').classList.remove('fresh'); void $('#slides-stage').offsetWidth; $('#slides-stage').classList.add('fresh');
 }
 (() => {
   const handle = $('#slides-resizer');
