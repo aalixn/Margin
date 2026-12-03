@@ -77,7 +77,7 @@ function renderSidebar() {
   const filter = $('#filter').value.trim().toLowerCase();
   nav.innerHTML = '';
   if (!state.library?.courses?.length) {
-    nav.innerHTML = `<div class="warn" style="margin:12px">No courses found. Choose your University folder in Settings.</div>`;
+    nav.innerHTML = `<div class="warn" style="margin:12px">No courses found. Choose your courses folder in Settings.</div>`;
     return;
   }
   const hiddenSet = new Set(state.settings.hiddenLectures || []);
@@ -1259,7 +1259,7 @@ function renderSetup() {
     if (!done) { const b = document.createElement('button'); b.className = 'btn primary'; b.textContent = label; b.onclick = fn; el.appendChild(b); }
     box.appendChild(el);
   };
-  step(1, !needsFolder, 'Choose your University folder', 'One subfolder per course, with lecture PDFs inside.', 'Choose…', () => $('#set-choose').click());
+  step(1, !needsFolder, 'Choose your courses folder', 'One subfolder per course, with lecture PDFs inside.', 'Choose…', () => $('#set-choose').click());
   if (s.provider === 'apikey') step(2, !needsKey, 'Connect your Anthropic API key', 'Your own key, billed to your own account.', 'Connect', () => { openSettings(); $('#set-key').focus(); });
   welcome.appendChild(box);
 }

@@ -266,7 +266,7 @@ function registerIpc() {
   });
 
   ipcMain.handle('settings:chooseFolder', async () => {
-    const r = await dialog.showOpenDialog(win, { title: 'Choose your University folder', properties: ['openDirectory'] });
+    const r = await dialog.showOpenDialog(win, { title: 'Choose your courses folder', properties: ['openDirectory'] });
     if (r.canceled || !r.filePaths[0]) return null;
     const saved = store.saveSettings({ universityPath: r.filePaths[0], knownLectures: null });
     startWatching();
@@ -558,7 +558,7 @@ function registerHotkey() {
 }
 
 // ---------------------------------------------------------------------------
-// New slides: watch the University folder and notice lectures that weren't there before
+// New slides: watch the courses folder and notice lectures that weren't there before
 // ---------------------------------------------------------------------------
 let watcher = null;
 let watchTimer = null;

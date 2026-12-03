@@ -8,6 +8,7 @@
     "!dist/**",
     "!scripts/**",
     "!build/**",
+    "!assets/**",
     "!*.md",
     "!.git/**",
     "!.github/**",
