@@ -777,3 +777,39 @@ body.resizing #thread, body.resizing #quiz-view { pointer-events: none; }
 .stage-ghost { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 #slides-panel[data-mode="stage"] .slides-stage { animation: stageReveal .25s ease both; }
 @keyframes stageReveal { from { opacity: 0; } to { opacity: 1; } }
+
+/* ---------- Study progress rings ---------- */
+.lecture .prog { margin-left: auto; width: 14px; height: 14px; flex-shrink: 0; align-self: center; }
+.lecture .prog svg { width: 14px; height: 14px; transform: rotate(-90deg); display: block; }
+.lecture .prog circle { fill: none; stroke-width: 2.2; }
+.lecture .prog .bg { stroke: var(--line-strong); }
+.lecture .prog .fg { stroke: var(--accent); stroke-linecap: round; transition: stroke-dashoffset .6s ease; }
+.lecture .prog.full .bg { stroke: var(--accent); }
+.lecture .prog.full svg { filter: drop-shadow(0 0 2px var(--accent-soft)); }
+
+/* ---------- Focus mode ---------- */
+#sidebar, #slides-panel { transition: margin .35s cubic-bezier(.3,.7,.2,1), opacity .25s ease; }
+body.focus #sidebar { margin-left: -272px; opacity: 0; pointer-events: none; }
+body.focus #slides-panel { margin-right: calc(-1 * var(--slides-w, 214px)); opacity: 0; pointer-events: none; }
+.focus-exit { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); z-index: 40; font: inherit; font-size: 11.5px; color: var(--text-dim); background: var(--bg-soft); border: 1px solid var(--line-strong); border-radius: 99px; padding: 4px 12px; cursor: pointer; box-shadow: 0 6px 20px var(--shadow); animation: fade .3s ease; }
+.focus-exit.hidden { display: none; }
+.focus-exit:hover { color: var(--text); }
+
+/* ---------- Waiting messages ---------- */
+.waiting { display: flex; align-items: center; gap: 10px; font-family: var(--sans); font-size: 13.5px; height: 28px; }
+.waiting .w-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: pulse 1.4s infinite ease-in-out; }
+.waiting .w-text { background: linear-gradient(90deg, var(--text-faint) 0%, var(--text) 45%, var(--text-faint) 90%); background-size: 220% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: shimmer 1.8s linear infinite; }
+.waiting .w-text.in { animation: shimmer 1.8s linear infinite, wIn .35s ease both; }
+@keyframes shimmer { from { background-position: 120% 0; } to { background-position: -120% 0; } }
+@keyframes wIn { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: none; } }
+
+/* ---------- Read aloud ---------- */
+::highlight(speaking) { background-color: var(--accent-soft); text-decoration: underline; text-decoration-color: var(--accent); text-decoration-thickness: 2px; text-underline-offset: 4px; }
+.turn-actions .icon-act.playing { color: var(--accent); background: var(--accent-soft); }
+.icon-act.playing .eq rect { animation: eq 0.9s ease-in-out infinite; transform-origin: center; transform-box: fill-box; }
+.icon-act.playing .eq rect:nth-child(2) { animation-delay: .15s; }
+.icon-act.playing .eq rect:nth-child(3) { animation-delay: .3s; }
+@keyframes eq { 0%, 100% { transform: scaleY(.45); } 50% { transform: scaleY(1); } }
+
+body.focus #topbar { padding-left: 92px; transition: padding .35s ease; }
+#topbar { transition: padding .35s ease; }

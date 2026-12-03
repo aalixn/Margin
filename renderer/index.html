@@ -47,6 +47,7 @@
           <div class="menu-theme"><span>Appearance</span><span class="seg"><button data-theme="system">Auto</button><button data-theme="light">Light</button><button data-theme="dark">Dark</button></span></div>
           <div class="menu-sep"></div>
           <button data-action="reveal">Show slides in Finder</button>
+          <button data-action="focus">Focus mode <span class="kbd">⌘.</span></button>
           <button data-action="new">New chat <span class="kbd">⌘N</span></button>
           <button data-action="search">Search chats and slides <span class="kbd">⌘⇧F</span></button>
           <button data-action="clear" class="danger">Delete this chat</button>
@@ -121,6 +122,7 @@
   </div>
 
   <div id="ctx-menu" class="menu ctx hidden"></div>
+  <button id="focus-exit" class="focus-exit hidden" title="Leave focus mode (⌘.)">Focus · ⌘. to exit</button>
   <div id="chats-menu" class="menu chats-menu hidden"></div>
   <div id="followup-menu" class="menu followup-menu hidden"></div>
   <div id="sel-pop" class="sel-pop hidden">

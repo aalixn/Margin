@@ -133,7 +133,16 @@ function renderSidebar() {
       const li = document.createElement('li');
       li.className = 'lecture' + (l.id === state.ctxId ? ' active' : '') + (hiddenSet.has(l.id) ? ' is-hidden' : '');
       li.dataset.id = l.id;
-      li.innerHTML = `<span class="num"></span><span class="t"></span>${l.hasChat ? '<span class="has-chat" title="Has a conversation"></span>' : ''}`;
+      li.innerHTML = `<span class="num"></span><span class="t"></span>`;
+      const p = l.progress;
+      if (p && p.score > 0) {
+        const C = 2 * Math.PI * 5.5;
+        const ring = document.createElement('span');
+        ring.className = 'prog' + (p.score >= 0.99 ? ' full' : '');
+        ring.innerHTML = `<svg viewBox="0 0 14 14"><circle cx="7" cy="7" r="5.5" class="bg"/><circle cx="7" cy="7" r="5.5" class="fg" stroke-dasharray="${C.toFixed(2)}" stroke-dashoffset="${(C * (1 - p.score)).toFixed(2)}"/></svg>`;
+        ring.title = [p.asked ? `Asked ${p.asked} question${p.asked === 1 ? '' : 's'}` : 'No questions yet', p.read ? 'Fully read' : 'Text only', p.best ? `Best quiz ${p.best.right}/${p.best.total}` : 'Not quizzed yet'].join(' · ');
+        li.appendChild(ring);
+      }
       li.querySelector('.num').textContent = l.number ?? '·';
       li.querySelector('.t').textContent = l.title;
       li.onclick = () => openContext(l.id);
@@ -249,6 +258,7 @@ async function openContext(id) {
   state.slide = cur && cur.contextId === id ? cur.n : null;
   state.cardNote = await api.cardNote(id).catch(() => null);
   clearQuote();
+  stopSpeaking();
   $('#thread').classList.toggle('lecture-ctx', data.kind === 'lecture');
   state.quizzes = null;
   state.quizRun = null;
@@ -613,6 +623,8 @@ const ICONS = {
   where: '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="2.5" y="3.5" width="15" height="10" rx="1.5"/><path d="M7 17h6M10 13.5V17"/><circle cx="10" cy="8.5" r="1.6" fill="currentColor" stroke="none"/></svg>',
   cards: '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><rect x="3" y="5.5" width="11" height="11" rx="2"/><path d="M6.5 3.5h8a2 2 0 0 1 2 2v8"/><path d="M8.5 8.5v5M6 11h5"/></svg>',
   copy: '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="6.5" y="6.5" width="10" height="10" rx="2"/><path d="M13.5 6.5v-1a2 2 0 0 0-2-2h-6a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h1"/></svg>',
+  speak: '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 7.5h3l4-3.5v12l-4-3.5h-3z"/><path d="M13.5 7.2a4 4 0 0 1 0 5.6M15.6 5a7 7 0 0 1 0 10"/></svg>',
+  stop: '<svg viewBox="0 0 20 20" width="16" height="16"><g class="eq" fill="currentColor"><rect x="4" y="6" width="2.4" height="8" rx="1"/><rect x="8.8" y="3.5" width="2.4" height="13" rx="1"/><rect x="13.6" y="7" width="2.4" height="6" rx="1"/></g></svg>',
   check: '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 10.5 3.5 3.5 7.5-8"/></svg>',
 };
 
@@ -682,6 +694,8 @@ function addTurnActions(turn, text, question, model, index, tokens) {
     cb.classList.add('accent');
     bar.appendChild(cb);
   }
+  const sp = iconButton('speak', 'Read aloud', () => speakAnswer(turn.el, sp));
+  bar.appendChild(sp);
   const copy = iconButton('copy', 'Copy answer', async () => {
     await navigator.clipboard.writeText(toPlain(text));
     copy.innerHTML = ICONS.check;
@@ -701,13 +715,136 @@ function openCardsPanel(turn, question, answer, extra = {}) {
   });
 }
 
+let progressTimer = null;
 function markHasChat(id) {
   for (const c of state.library?.courses || []) {
     if (c.scopeId === id) c.scopeHasChat = true;
     for (const l of [...c.lectures, ...c.other]) if (l.id === id) l.hasChat = true;
   }
   renderSidebar();
+  refreshProgress();
 }
+// Re-read study progress (questions, full reads, quiz scores) so the sidebar rings stay current
+function refreshProgress() {
+  clearTimeout(progressTimer);
+  progressTimer = setTimeout(async () => {
+    const lib = await api.scanLibrary().catch(() => null);
+    if (!lib) return;
+    const byId = new Map();
+    for (const c of lib.courses) for (const l of [...c.lectures, ...c.other]) byId.set(l.id, l.progress);
+    let changed = false;
+    for (const c of state.library?.courses || []) for (const l of [...c.lectures, ...c.other]) {
+      const p = byId.get(l.id);
+      if (p && JSON.stringify(p) !== JSON.stringify(l.progress)) { l.progress = p; changed = true; }
+    }
+    if (changed) renderSidebar();
+  }, 400);
+}
+
+// ---------------------------------------------------------------------------
+// Focus mode (⌘.): hide both side panels while you watch
+// ---------------------------------------------------------------------------
+function toggleFocus(on = !document.body.classList.contains('focus')) {
+  document.body.classList.toggle('focus', on);
+  localStorage.setItem('focus', on ? '1' : '0');
+  $('#focus-exit').classList.toggle('hidden', !on);
+}
+$('#focus-exit').addEventListener('click', () => toggleFocus(false));
+if (localStorage.getItem('focus') === '1') toggleFocus(true);
+
+// ---------------------------------------------------------------------------
+// Waiting messages: say what's happening until the first words arrive
+// ---------------------------------------------------------------------------
+function waitingMessages(el, { images, quote, deep, scope, more } = {}) {
+  const steps = [
+    more ? 'Asking a stronger model…' : quote ? 'Looking at that part…' : images ? 'Looking at your screenshot…' : scope ? 'Reading across your lectures…' : 'Reading your slides…',
+    deep ? 'Checking the figures and your notes…' : 'Finding what your lecture says…',
+    'Filling in the background…',
+    'Writing…',
+  ];
+  el.innerHTML = '<div class="waiting"><span class="w-dot"></span><span class="w-text"></span></div>';
+  const text = el.querySelector('.w-text');
+  let i = 0;
+  const show = () => {
+    text.classList.remove('in'); void text.offsetWidth;
+    text.textContent = steps[Math.min(i, steps.length - 1)];
+    text.classList.add('in');
+    i++;
+  };
+  show();
+  const timer = setInterval(() => { if (!el.querySelector('.waiting')) return clearInterval(timer); if (i < steps.length) show(); }, 1500);
+}
+
+// ---------------------------------------------------------------------------
+// Read answers aloud (macOS voices), highlighting the sentence being read
+// ---------------------------------------------------------------------------
+let speaking = null;
+function bestVoice() {
+  const voices = speechSynthesis.getVoices().filter((v) => /^en/i.test(v.lang));
+  const score = (v) => (/premium/i.test(v.name) ? 4 : /enhanced/i.test(v.name) ? 3 : 0) + (/^(Ava|Zoe|Evan|Samantha|Allison|Tom|Susan)/.test(v.name) ? 2 : 0) + (v.localService ? 1 : 0) + (/en-(CA|US)/i.test(v.lang) ? 1 : 0);
+  return voices.sort((a, b) => score(b) - score(a))[0] || null;
+}
+function sentenceRanges(root) {
+  const nodes = [];
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let text = '';
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) { nodes.push({ n, start: text.length }); text += n.textContent; }
+  const out = [];
+  const re = /[^.!?\n]+[.!?]*(\s+|$)/g;
+  for (const m of text.matchAll(re)) {
+    const s = m[0].trim();
+    if (s.length < 2) continue;
+    const a = m.index + m[0].indexOf(s);
+    const b = a + s.length;
+    const at = (pos) => { let k = nodes.length - 1; while (k > 0 && nodes[k].start > pos) k--; return [nodes[k].n, pos - nodes[k].start]; };
+    const r = document.createRange();
+    const [sn, so] = at(a); const [en, eo] = at(b - 1);
+    r.setStart(sn, so); r.setEnd(en, Math.min(eo + 1, en.textContent.length));
+    out.push({ text: s, range: r });
+  }
+  return out;
+}
+function stopSpeaking() {
+  if (!speaking) return;
+  speaking.cancelled = true;
+  speechSynthesis.cancel();
+  clearTimeout(speaking.timer);
+  try { CSS.highlights.delete('speaking'); } catch {}
+  speaking.btn?.classList.remove('playing');
+  if (speaking.btn) { speaking.btn.innerHTML = ICONS.speak; speaking.btn.title = 'Read aloud'; }
+  speaking = null;
+}
+function speakAnswer(turnEl, btn) {
+  if (speaking?.btn === btn) return stopSpeaking();
+  stopSpeaking();
+  const sentences = sentenceRanges(turnEl.querySelector('.a'));
+  if (!sentences.length) return;
+  const voice = bestVoice();
+  const rate = Number(localStorage.getItem('speakRate') || 1);
+  speaking = { btn, cancelled: false, timer: null };
+  btn.classList.add('playing');
+  btn.innerHTML = ICONS.stop;
+  btn.title = 'Stop reading';
+  const me = speaking;
+  const say = (i) => {
+    if (me.cancelled) return;
+    if (i >= sentences.length) { stopSpeaking(); return; }
+    try { CSS.highlights.set('speaking', new Highlight(sentences[i].range)); } catch {}
+    if (voice) {
+      const u = new SpeechSynthesisUtterance(sentences[i].text);
+      u.voice = voice; u.rate = rate;
+      u.onend = () => say(i + 1);
+      u.onerror = () => say(i + 1);
+      speechSynthesis.speak(u);
+    } else {
+      // no voice available (preview builds): step through at reading pace
+      me.timer = setTimeout(() => say(i + 1), Math.max(900, sentences[i].text.split(/\s+/).length * 240 / rate));
+    }
+  };
+  say(0);
+}
+
+
 
 // replace: { turn, index } re-answers an earlier question in place (used by "More detail")
 async function askQuestion(question, kind, { model, replace, depth, quote } = {}) {
@@ -721,7 +858,7 @@ async function askQuestion(question, kind, { model, replace, depth, quote } = {}
   if (!replace) { state.attachments = []; renderAttachments(); }
   const turn = replace ? replace.turn : addTurn(question, false, { images: images.map((i) => i.thumb), slide: slideAtAsk, quote });
   if (replace) turn.el.querySelector('.turn-actions')?.remove();
-  turn.answer.innerHTML = '<div class="thinking"><i></i><i></i><i></i></div>';
+  waitingMessages(turn.answer, { images: images.length > 0, quote: !!quote, deep: state.ctx?.lectures?.some((l) => l.deep === 'done'), scope: isScope(), more: !!replace });
   // Bring the new question into view once; after that the answer grows below it and the
   // scroll position is left entirely to the user.
   if (!replace) requestAnimationFrame(() => turn.el.scrollIntoView({ block: 'start', behavior: 'smooth' }));
@@ -1346,6 +1483,7 @@ function applySlidesWidth(w, save) {
   }
   lastCols = cols;
   panel.dataset.prevW = String(w);
+  document.body.style.setProperty('--slides-w', `${w}px`);
   if (save) localStorage.setItem('slidesWidth', String(w));
   if (mode === 'stage' && (!document.body.classList.contains('resizing') || !$('#stage-canvas').width)) { clearTimeout(stageTimer); stageTimer = setTimeout(renderStage, 60); }
   return w;
@@ -1520,6 +1658,8 @@ $('#stop').addEventListener('click', stop);
 document.addEventListener('keydown', (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); $('#question').focus(); }
   if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'n') { e.preventDefault(); newChat(); return; }
+  if ((e.metaKey || e.ctrlKey) && e.key === '.') { e.preventDefault(); toggleFocus(); return; }
+  if (e.key === 'Escape' && speaking) { stopSpeaking(); return; }
   if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'f') { e.preventDefault(); openSearch(); return; }
   if (e.key === 'Escape' && !$('#search').classList.contains('hidden')) { closeSearch(); return; }
   if (e.key === 'Escape' && !$('#sel-pop').classList.contains('hidden')) { hideSelPop(); return; }
@@ -1565,6 +1705,7 @@ $('#more-menu').addEventListener('click', async (e) => {
   if (!action || !state.ctxId) return;
   if (action === 'reveal') api.revealLecture(state.ctxId);
   if (action === 'new') newChat();
+  if (action === 'focus') toggleFocus();
   if (action === 'deep') $('#deep-pill').click();
   if (action === 'search') openSearch();
   if (action === 'clear') deleteChat(state.ctx?.chatId);

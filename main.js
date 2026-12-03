@@ -100,6 +100,26 @@ function findContext(id) {
   return null;
 }
 
+// How much of a lecture you've studied: asked about it, had it fully read, and your best quiz score
+function lectureProgress(l) {
+  let asked = 0;
+  let best = null;
+  for (const m of store.readAllHistory(l.id)) {
+    if (m.role === 'user' && !m.kind) asked++;
+    if (m.kind === 'quiz' && Array.isArray(m.answers)) {
+      const total = m.quiz.questions.length;
+      if (m.answers.filter((a) => a != null).length === total && total) {
+        const right = m.quiz.questions.filter((q, i) => m.answers[i] === q.answer).length;
+        if (!best || right / total > best.right / best.total) best = { right, total };
+      }
+    }
+  }
+  const read = !!readDeep(l, store.deepDir);
+  // a third each: asking (3+ questions = full), a full read, and the best quiz score
+  const score = Math.min(asked, 3) / 3 / 3 + (read ? 1 / 3 : 0) + (best ? (best.right / best.total) / 3 : 0);
+  return { asked, read, best, score: Math.round(score * 100) / 100 };
+}
+
 function deepStatus(lecture) {
   if (deepJobs.active?.id === lecture.id || deepJobs.queue.some((j) => j.id === lecture.id)) return 'running';
   return readDeep(lecture, store.deepDir) ? 'done' : 'none';
@@ -282,7 +302,10 @@ function registerIpc() {
     for (const c of lib.courses) {
       c.scopeId = SCOPE_PREFIX + c.path;
       c.scopeHasChat = store.hasChat(c.scopeId);
-      for (const l of [...c.lectures, ...c.other]) l.hasChat = store.hasChat(l.id);
+      for (const l of [...c.lectures, ...c.other]) {
+        l.hasChat = store.hasChat(l.id);
+        l.progress = lectureProgress(l);
+      }
     }
     setImmediate(checkForNewLectures); // fallback for when folder watching misses something
     return lib;
