@@ -480,21 +480,47 @@ function registerIpc() {
     running.set(requestId, controller);
     try {
       const system = await systemFor(ctx);
-      const chatId = store.currentChat(contextId);
-      const history = store.readHistory(contextId, chatId);
+      const history = store.readHistory(contextId); // the open chat, so "quiz me on this" knows what "this" is
       const focus = focusText || (ctx.kind === 'scope' ? 'all of the lectures in scope, spread across them' : 'this lecture');
       const quiz = await ai.quiz({ ...opts, system, history, count, focus, signal: controller.signal });
-      const now = Date.now();
-      const entry = { role: 'assistant', kind: 'quiz', quiz, answers: [], content: quizSummary(quiz, []), ts: now };
-      const label = focusText ? `Quiz me on this (${count} questions)` : `Quiz me (${count} questions)`;
-      store.writeHistory(contextId, [...history, { role: 'user', kind: 'quiz-request', content: label, ts: now }, entry], chatId);
-      return { quiz, index: history.length + 1 };
+      const entry = { id: `${Date.now()}`, title: quiz.title || 'Quiz', focus: focusText ? 'On one answer' : '', created: Date.now(), questions: quiz.questions, answers: [] };
+      store.writeQuizzes(contextId, [entry, ...store.readQuizzes(contextId)]);
+      return entry;
     } catch (err) {
       const msg = ai.friendlyError(err, opts.provider);
       throw cleanError(msg || 'Stopped.');
     } finally {
       running.delete(requestId);
     }
+  });
+
+  ipcMain.handle('quizzes:list', (_e, contextId) => store.readQuizzes(contextId));
+
+  ipcMain.handle('quizzes:delete', (_e, { contextId, quizId }) => {
+    store.writeQuizzes(contextId, store.readQuizzes(contextId).filter((q) => q.id !== quizId));
+    return store.readQuizzes(contextId);
+  });
+
+  // "Retry what I missed": the questions whose latest attempt was wrong, options reshuffled. No Claude call.
+  const missedQuestions = (quizzes) => {
+    const latest = new Map();
+    for (const qz of [...quizzes].sort((a, b) => (a.created || 0) - (b.created || 0))) {
+      qz.questions.forEach((q, i) => { if (qz.answers?.[i] != null) latest.set(q.q, { q, right: qz.answers[i] === q.answer }); });
+    }
+    return [...latest.values()].filter((x) => !x.right).map((x) => x.q);
+  };
+  ipcMain.handle('quizzes:missedCount', (_e, contextId) => missedQuestions(store.readQuizzes(contextId)).length);
+  ipcMain.handle('quizzes:retry', (_e, contextId) => {
+    const quizzes = store.readQuizzes(contextId);
+    const missed = missedQuestions(quizzes).slice(-10);
+    if (!missed.length) throw new Error('Nothing to retry: you haven’t missed any questions yet.');
+    const questions = missed.map((q) => {
+      const order = q.options.map((_, i) => i).sort(() => Math.random() - 0.5);
+      return { ...q, options: order.map((i) => q.options[i]), answer: order.indexOf(q.answer) };
+    });
+    const entry = { id: `${Date.now()}`, title: 'Retry: questions you missed', focus: 'Retry', created: Date.now(), questions, answers: [] };
+    store.writeQuizzes(contextId, [entry, ...quizzes]);
+    return entry;
   });
 
   // AnkiPapers (personal edition only): cards go to the paper inside Anki through the add-on's bridge
@@ -653,13 +679,12 @@ function registerIpc() {
   });
   ipcMain.handle('quick:openMain', () => { hideQuick(true); if (!win || win.isDestroyed()) createWindow(); win.show(); win.focus(); });
 
-  ipcMain.handle('quiz:answer', (_e, { contextId, index, answers }) => {
-    const history = store.readHistory(contextId);
-    const entry = history[index];
-    if (!entry || entry.kind !== 'quiz') return false;
-    entry.answers = answers;
-    entry.content = quizSummary(entry.quiz, answers);
-    store.writeHistory(contextId, history);
+  ipcMain.handle('quiz:answer', (_e, { contextId, quizId, answers }) => {
+    const quizzes = store.readQuizzes(contextId);
+    const q = quizzes.find((x) => x.id === quizId);
+    if (!q) return false;
+    q.answers = answers;
+    store.writeQuizzes(contextId, quizzes);
     return true;
   });
 }

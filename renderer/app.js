@@ -200,7 +200,6 @@ async function refreshLibrary() {
 function setComposerEnabled(on) {
   $('#question').disabled = !on;
   $('#question').placeholder = isScope() ? 'Ask across these lectures…' : 'Ask about this lecture…';
-  $('#quiz-btn').disabled = !on;
   $('#shot-btn').disabled = !on;
   $('#mic-btn').disabled = !on;
   updateSendState();
@@ -211,7 +210,6 @@ function updateSendState() {
   $('#send').classList.toggle('hidden', busy);
   $('#stop').classList.toggle('hidden', !busy);
   $('#send').disabled = busy || !state.ctxId || !$('#question').value.trim();
-  $('#quiz-btn').disabled = busy || !state.ctxId;
 }
 
 async function openContext(id) {
@@ -245,8 +243,12 @@ async function openContext(id) {
   state.cardNote = await api.cardNote(id).catch(() => null);
   clearQuote();
   $('#thread').classList.toggle('lecture-ctx', data.kind === 'lecture');
+  state.quizzes = null;
+  state.quizRun = null;
+  setView('chat');
   renderThread();
   renderChatsBtn();
+  refreshQuizBadge();
   renderDeepUI();
   setupSlides();
   renderAttachments();
@@ -530,13 +532,13 @@ function renderThread() {
   }
   let turn = null;
   state.history.forEach((m, i) => {
+    if (m.kind === 'quiz-request' || m.kind === 'quiz') { turn = null; return; }
     if (m.role === 'user') {
       turn = addTurn(m.content, m.kind === 'quiz-request', { images: m.images, slide: m.slide, quote: m.quote });
       turn.el.dataset.msg = i;
     } else if (turn) {
       turn.el.dataset.amsg = i;
-      if (m.kind === 'quiz') renderQuiz(turn.answer, m, i);
-      else {
+      {
         new StreamRenderer(turn.answer).setFull(m.content);
         addTurnActions(turn, m.content, turn.question, m.model, i, m.tokens);
       }
@@ -775,135 +777,272 @@ api.onDone(({ requestId, model, tokens }) => { if (state.activeRequest?.id === r
 api.onError(({ requestId, message }) => { if (state.activeRequest?.id === requestId) { state.activeRequest.onError(message); finish(requestId); } });
 
 // ---------------------------------------------------------------------------
-// Quiz
+// Quiz: its own tab, one question at a time
 // ---------------------------------------------------------------------------
+function setView(view) {
+  state.view = view;
+  const quiz = view === 'quiz';
+  $('#view-tabs').classList.toggle('hidden', !state.ctxId);
+  document.querySelectorAll('#view-tabs button').forEach((b) => b.classList.toggle('on', b.dataset.view === view));
+  $('#thread').classList.toggle('hidden', quiz);
+  $('#composer-wrap').classList.toggle('hidden', quiz);
+  $('#quiz-view').classList.toggle('hidden', !quiz);
+  $('#chats-btn').classList.toggle('dim', quiz);
+  if (quiz) renderQuizView();
+}
+document.querySelectorAll('#view-tabs button').forEach((b) => b.addEventListener('click', () => { if (state.ctxId) setView(b.dataset.view); }));
+
+async function refreshQuizBadge() {
+  if (!state.ctxId) return;
+  const id = state.ctxId;
+  const n = await api.missedCount(id).catch(() => 0);
+  if (state.ctxId !== id) return;
+  state.missedCount = n;
+  const badge = $('#quiz-badge');
+  badge.textContent = n;
+  badge.title = `${n} question${n === 1 ? '' : 's'} to retry`;
+  badge.classList.toggle('hidden', !n);
+}
+
+const qv = () => $('#quiz-view');
+function qEl(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+const scoreOf = (q) => {
+  const answered = (q.answers || []).filter((a) => a != null).length;
+  const right = q.questions.filter((x, i) => q.answers?.[i] === x.answer).length;
+  return { answered, right, total: q.questions.length, done: answered === q.questions.length };
+};
+
+async function renderQuizView() {
+  if (state.view !== 'quiz') return;
+  if (state.quizRun) return renderQuizRun();
+  const id = state.ctxId;
+  if (!state.quizzes) state.quizzes = await api.listQuizzes(id).catch(() => []);
+  if (state.ctxId !== id || state.view !== 'quiz' || state.quizRun) return;
+  const wrap = qv();
+  wrap.innerHTML = '';
+  const inner = qEl('div', 'qz-inner');
+  const head = qEl('div', 'qz-home-head');
+  head.append(qEl('h2', null, 'Quiz yourself'), qEl('p', null, isScope() ? 'Questions drawn from every lecture in this exam’s scope.' : 'Questions drawn from this lecture’s slides.'));
+  inner.appendChild(head);
+
+  const start = qEl('div', 'qz-start');
+  const counts = isScope() ? [8, 15] : [5, 10];
+  for (const n of counts) {
+    const b = qEl('button', 'qz-start-btn' + (n === counts[0] ? ' primary' : ''));
+    b.innerHTML = `<span class="big">${n}</span><span>questions</span>`;
+    b.onclick = () => startQuiz({ count: n });
+    start.appendChild(b);
+  }
+  if (state.missedCount) {
+    const r = qEl('button', 'qz-start-btn retry');
+    r.innerHTML = `<span class="big">${state.missedCount}</span><span>Retry what I missed</span>`;
+    r.onclick = async () => {
+      try { const entry = await api.retryMissed(state.ctxId); state.quizzes.unshift(entry); runQuiz(entry); } catch (e) { toast(cleanErr(e)); }
+    };
+    start.appendChild(r);
+  }
+  inner.appendChild(start);
+
+  if (state.quizzes.length) {
+    inner.appendChild(qEl('div', 'qz-section', 'Past quizzes'));
+    const list = qEl('div', 'qz-list');
+    for (const q of state.quizzes) {
+      const sc = scoreOf(q);
+      const row = qEl('div', 'qz-row');
+      const open = qEl('button', 'qz-row-open');
+      const t = qEl('div', 'qz-row-title', q.title);
+      const meta = qEl('div', 'qz-row-meta', [relTime(q.created), `${sc.total} questions`, q.focus].filter(Boolean).join(' · '));
+      const left = qEl('div');
+      left.append(t, meta);
+      const score = qEl('div', 'qz-row-score' + (sc.done ? (sc.right === sc.total ? ' perfect' : '') : ' partial'), sc.done ? `${sc.right}/${sc.total}` : sc.answered ? `${sc.answered}/${sc.total} done` : 'Not started');
+      open.append(left, score);
+      open.onclick = () => runQuiz(q);
+      const del = qEl('button', 'qz-row-del', '×');
+      del.title = 'Delete this quiz';
+      del.onclick = async () => {
+        if (!confirm(`Delete “${q.title}”?`)) return;
+        state.quizzes = await api.deleteQuiz(state.ctxId, q.id);
+        refreshQuizBadge().then(renderQuizView);
+      };
+      row.append(open, del);
+      list.appendChild(row);
+    }
+    inner.appendChild(list);
+  }
+  wrap.appendChild(inner);
+}
+
 async function startQuiz({ count, focus } = {}) {
   if (!state.ctxId || state.activeRequest) return;
   hideNotice();
+  setView('quiz');
   count = count || QUIZ_COUNT[state.ctx.kind];
-  const label = focus ? `Quiz me on this (${count} questions)` : `Quiz me (${count} questions)`;
-  const turn = addTurn(label, true);
-  turn.answer.innerHTML = '<div class="quiz-loading"><div class="thinking"><i></i><i></i><i></i></div><span>Writing your quiz…</span></div>';
-  $('#thread').scrollTop = $('#thread').scrollHeight;
-
   const requestId = crypto.randomUUID();
   const contextId = state.ctxId;
+  state.quizRun = { loading: true, requestId };
+  renderQuizRun();
   state.activeRequest = { id: requestId, onDelta() {}, onDone() {}, onError() {} };
   updateSendState();
   try {
-    const { quiz, index } = await api.quiz({ requestId, contextId, count, focus });
-    const entry = { role: 'assistant', kind: 'quiz', quiz, answers: [] };
-    if (state.ctxId === contextId) {
-      state.history.push({ role: 'user', kind: 'quiz-request', content: label }, entry);
-      renderQuiz(turn.answer, entry, index);
-    }
-    markHasChat(contextId);
+    const entry = await api.quiz({ requestId, contextId, count, focus });
+    if (state.ctxId !== contextId) return;
+    (state.quizzes || (state.quizzes = [])).unshift(entry);
+    runQuiz(entry);
   } catch (e) {
-    turn.answer.innerHTML = '';
     const msg = cleanErr(e);
-    if (msg !== 'Stopped.') {
-      const err = document.createElement('div');
-      err.className = 'error';
-      err.textContent = msg;
-      turn.answer.appendChild(err);
-    } else turn.el.remove();
+    state.quizRun = null;
+    if (state.ctxId === contextId) { renderQuizView(); if (msg !== 'Stopped.') toast(msg); }
   } finally {
     finish(requestId);
   }
 }
 
-function renderQuiz(container, entry, index) {
-  const { quiz } = entry;
-  const answers = entry.answers || (entry.answers = []);
-  const contextId = state.ctxId;
-  container.innerHTML = '';
-  const card = document.createElement('div');
-  card.className = 'quiz';
-  const head = document.createElement('div');
-  head.className = 'quiz-head';
-  head.innerHTML = '<span class="quiz-title"></span><span class="quiz-score"></span>';
-  head.querySelector('.quiz-title').textContent = quiz.title;
-  card.appendChild(head);
-
-  const updateScore = () => {
-    const answered = answers.filter((a) => a != null).length;
-    const right = quiz.questions.filter((q, i) => answers[i] === q.answer).length;
-    head.querySelector('.quiz-score').textContent = answered ? `${right} / ${answered} correct` : `${quiz.questions.length} questions`;
-    footer.innerHTML = '';
-    if (answered === quiz.questions.length) {
-      const missed = quiz.questions.map((q, i) => ({ q, i })).filter(({ q, i }) => answers[i] !== q.answer);
-      const msg = document.createElement('div');
-      msg.className = 'quiz-final';
-      msg.textContent = missed.length ? `You got ${right} of ${quiz.questions.length}.` : `All ${quiz.questions.length} right. Nice.`;
-      footer.appendChild(msg);
-      if (missed.length) {
-        footer.appendChild(chip('Go over what I missed', () => {
-          const list = missed.map(({ q, i }) => `- "${q.q}" (I picked "${q.options[answers[i]]}", the answer was "${q.options[q.answer]}")`).join('\n');
-          askQuestion(`Help me understand the quiz questions I got wrong, so I don't make these mistakes again:\n${list}`);
-        }));
-      }
-      footer.appendChild(chip('New quiz', () => startQuiz(), 'chip-quiz'));
-    }
-  };
-
-  quiz.questions.forEach((q, qi) => {
-    const block = document.createElement('div');
-    block.className = 'quiz-q';
-    const title = document.createElement('div');
-    title.className = 'quiz-q-text';
-    title.innerHTML = '<span class="qn"></span><span class="qt"></span>';
-    title.querySelector('.qn').textContent = qi + 1;
-    title.querySelector('.qt').textContent = q.q;
-    block.appendChild(title);
-    const opts = document.createElement('div');
-    opts.className = 'quiz-opts';
-    const expl = document.createElement('div');
-    expl.className = 'quiz-expl';
-
-    const reveal = (animate) => {
-      const picked = answers[qi];
-      opts.querySelectorAll('button').forEach((b, oi) => {
-        b.disabled = true;
-        b.classList.toggle('correct', oi === q.answer);
-        b.classList.toggle('wrong', oi === picked && picked !== q.answer);
-        b.classList.toggle('dim', oi !== q.answer && oi !== picked);
-      });
-      expl.innerHTML = `<div class="verdict ${picked === q.answer ? 'ok' : 'no'}">${picked === q.answer ? 'Correct' : 'Not quite'}</div>`;
-      const body = document.createElement('div');
-      body.innerHTML = toHtml(q.explanation || '');
-      expl.appendChild(body);
-      expl.classList.add('shown');
-      if (animate) expl.classList.add('pop');
-    };
-
-    q.options.forEach((o, oi) => {
-      const b = document.createElement('button');
-      b.className = 'quiz-opt';
-      b.innerHTML = '<span class="ol"></span><span class="ot"></span>';
-      b.querySelector('.ol').textContent = LETTERS[oi];
-      b.querySelector('.ot').textContent = o;
-      b.onclick = () => {
-        if (answers[qi] != null) return;
-        answers[qi] = oi;
-        reveal(true);
-        updateScore();
-        api.quizAnswer({ contextId, index, answers: [...Array(quiz.questions.length)].map((_, i) => answers[i] ?? null) });
-      };
-      opts.appendChild(b);
-    });
-    block.append(opts, expl);
-    card.appendChild(block);
-    if (answers[qi] != null) reveal(false);
-  });
-
-  const footer = document.createElement('div');
-  footer.className = 'quiz-footer';
-  card.appendChild(footer);
-  container.appendChild(card);
-  updateScore();
+function runQuiz(quiz) {
+  quiz.answers = quiz.answers || [];
+  const firstOpen = quiz.questions.findIndex((_, i) => quiz.answers[i] == null);
+  state.quizRun = { quiz, i: firstOpen < 0 ? quiz.questions.length : firstOpen };
+  setView('quiz');
+  renderQuizRun();
 }
 
-$('#quiz-btn').addEventListener('click', () => startQuiz());
+function exitQuiz() {
+  state.quizRun = null;
+  refreshQuizBadge().then(renderQuizView);
+}
+
+function renderQuizRun() {
+  const run = state.quizRun;
+  const wrap = qv();
+  wrap.innerHTML = '';
+  const inner = qEl('div', 'qz-inner');
+  wrap.appendChild(inner);
+
+  if (run.loading) {
+    const box = qEl('div', 'qz-loading');
+    box.innerHTML = '<div class="thinking"><i></i><i></i><i></i></div><span>Writing your quiz…</span>';
+    const cancel = qEl('button', 'qz-link', 'Cancel');
+    cancel.onclick = () => { api.stop(run.requestId); };
+    box.appendChild(cancel);
+    inner.appendChild(box);
+    return;
+  }
+
+  const { quiz } = run;
+  const total = quiz.questions.length;
+  const top = qEl('div', 'qz-top');
+  const back = qEl('button', 'qz-link', '← All quizzes');
+  back.onclick = exitQuiz;
+  top.append(back, qEl('span', 'qz-top-title', quiz.title));
+  inner.appendChild(top);
+
+  if (run.i >= total) return renderQuizResults(inner, quiz);
+
+  const bar = qEl('div', 'qz-progress');
+  const fill = qEl('i');
+  fill.style.width = `${(run.i / total) * 100}%`;
+  bar.appendChild(fill);
+  inner.append(bar, qEl('div', 'qz-count', `Question ${run.i + 1} of ${total}`));
+
+  const q = quiz.questions[run.i];
+  const card = qEl('div', 'qz-card');
+  card.appendChild(qEl('div', 'qz-q', q.q));
+  const opts = qEl('div', 'qz-opts');
+  const expl = qEl('div', 'qz-expl');
+  const next = qEl('button', 'qz-next primary', run.i + 1 < total ? 'Next question →' : 'See results →');
+  next.hidden = true;
+  next.onclick = () => { run.i++; renderQuizRun(); };
+
+  const reveal = (animate) => {
+    const picked = quiz.answers[run.i];
+    opts.querySelectorAll('button').forEach((b, oi) => {
+      b.disabled = true;
+      b.classList.toggle('correct', oi === q.answer);
+      b.classList.toggle('wrong', oi === picked && picked !== q.answer);
+      b.classList.toggle('dim', oi !== q.answer && oi !== picked);
+    });
+    expl.innerHTML = `<div class="verdict ${picked === q.answer ? 'ok' : 'no'}">${picked === q.answer ? 'Correct' : 'Not quite'}</div>`;
+    const body = qEl('div');
+    body.innerHTML = toHtml(q.explanation || '');
+    expl.appendChild(body);
+    expl.classList.add('shown');
+    if (animate) expl.classList.add('pop');
+    next.hidden = false;
+    if (animate) next.focus();
+  };
+  const choose = (oi) => {
+    if (quiz.answers[run.i] != null) return;
+    quiz.answers[run.i] = oi;
+    reveal(true);
+    api.quizAnswer({ contextId: state.ctxId, quizId: quiz.id, answers: [...Array(total)].map((_, i) => quiz.answers[i] ?? null) });
+  };
+  q.options.forEach((o, oi) => {
+    const b = qEl('button', 'qz-opt');
+    b.append(qEl('span', 'ol', LETTERS[oi]), qEl('span', 'ot', o));
+    b.onclick = () => choose(oi);
+    opts.appendChild(b);
+  });
+  card.append(opts, expl, next);
+  inner.appendChild(card);
+  inner.appendChild(qEl('div', 'qz-keys', 'Press A–D or 1–4 to answer · Enter for the next question · Esc for all quizzes'));
+  run.choose = choose;
+  run.next = () => { if (!next.hidden) next.click(); };
+  if (quiz.answers[run.i] != null) reveal(false);
+}
+
+function renderQuizResults(inner, quiz) {
+  const sc = scoreOf(quiz);
+  const res = qEl('div', 'qz-results');
+  const pct = sc.total ? sc.right / sc.total : 0;
+  res.innerHTML = `<div class="qz-ring"><svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="52" class="bg"/><circle cx="60" cy="60" r="52" class="fg" stroke-dasharray="${(2 * Math.PI * 52).toFixed(1)}" stroke-dashoffset="${(2 * Math.PI * 52 * (1 - pct)).toFixed(1)}"/></svg><div class="qz-ring-text"><b>${sc.right}</b><span>of ${sc.total}</span></div></div>`;
+  res.appendChild(qEl('div', 'qz-verdict', sc.right === sc.total ? 'All right. Nice.' : pct >= 0.7 ? 'Solid. A couple to tidy up.' : 'Worth another look.'));
+  const missed = quiz.questions.map((q, i) => ({ q, i })).filter(({ q, i }) => quiz.answers[i] !== q.answer);
+  const actions = qEl('div', 'qz-actions');
+  if (missed.length) {
+    const go = qEl('button', 'primary', 'Go over what I missed');
+    go.onclick = () => {
+      const list = missed.map(({ q, i }) => `- "${q.q}" (I picked "${q.options[quiz.answers[i]] ?? 'nothing'}", the answer was "${q.options[q.answer]}")`).join('\n');
+      state.quizRun = null;
+      setView('chat');
+      askQuestion(`Help me understand the quiz questions I got wrong, so I don't make these mistakes again:\n${list}`, undefined, { depth: 'full' });
+    };
+    actions.appendChild(go);
+  }
+  const again = qEl('button', null, 'New quiz');
+  again.onclick = () => startQuiz();
+  const all = qEl('button', null, 'All quizzes');
+  all.onclick = exitQuiz;
+  actions.append(again, all);
+  res.appendChild(actions);
+  inner.appendChild(res);
+
+  // Review every question
+  inner.appendChild(qEl('div', 'qz-section', 'Review'));
+  quiz.questions.forEach((q, i) => {
+    const item = qEl('details', 'qz-review' + (quiz.answers[i] === q.answer ? ' ok' : ' no'));
+    const sum = qEl('summary');
+    sum.append(qEl('span', 'mark', quiz.answers[i] === q.answer ? '✓' : '✗'), qEl('span', 'qt', q.q));
+    item.appendChild(sum);
+    const body = qEl('div', 'qz-review-body');
+    if (quiz.answers[i] != null && quiz.answers[i] !== q.answer) body.appendChild(qEl('div', 'qz-picked', `You picked: ${q.options[quiz.answers[i]]}`));
+    body.appendChild(qEl('div', 'qz-answer', `Answer: ${q.options[q.answer]}`));
+    const ex = qEl('div', 'qz-review-expl');
+    ex.innerHTML = toHtml(q.explanation || '');
+    body.appendChild(ex);
+    item.appendChild(body);
+    inner.appendChild(item);
+  });
+}
+
+document.addEventListener('keydown', (e) => {
+  if (state.view !== 'quiz' || !state.quizRun || state.quizRun.loading || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.target.closest?.('input, textarea, [contenteditable="true"]')) return;
+  const run = state.quizRun;
+  const k = e.key.toLowerCase();
+  const idx = 'abcdefgh'.indexOf(k) >= 0 && k.length === 1 ? 'abcdefgh'.indexOf(k) : '12345678'.indexOf(k);
+  if (idx >= 0 && run.choose && run.quiz.questions[run.i] && idx < run.quiz.questions[run.i].options.length) { e.preventDefault(); run.choose(idx); }
+  else if (e.key === 'Enter' && run.next) { e.preventDefault(); run.next(); }
+  else if (e.key === 'Escape' && $('#search').classList.contains('hidden')) { e.preventDefault(); exitQuiz(); }
+});
 
 // ---------------------------------------------------------------------------
 // New slides, changes from the quick-ask bar
