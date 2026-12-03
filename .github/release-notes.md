@@ -1,9 +1,13 @@
-## What's new in 1.4.0
+## What's new in 1.4.1
+
+- **Open in the background:** Margin can start with just the quick-ask shortcut ready; click Margin in the Dock for the full window (Settings).
+- The quick-ask bar now says **Media paused** while it has paused your video.
+
+## New in 1.4.0
 
 - **The lecture pauses while you ask.** Opening the quick-ask bar pauses the video you're watching (in Safari, Chrome, Arc, Brave, Edge, QuickTime, VLC or IINA) and plays it again when you close the bar. Turn it off in Settings.
 - **Flip back through earlier answers** in the quick-ask bar with ‹ › (or ← → when the box is empty).
 - **Simpler · Go deeper · Example** under each answer in the quick-ask bar.
-- **Make cards from the quick-ask bar**, with the same card editor as the main window.
 
 ## New in 1.3.0
 

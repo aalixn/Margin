@@ -8,7 +8,6 @@ const { Store } = require('./lib/store');
 const { scanLibrary } = require('./lib/library');
 const { extractSlides, slidesAsPromptText, deepSourceFile, deepFile, readDeep, writeDeep } = require('./lib/slides');
 const ai = require('./lib/ai');
-const cards = require('./lib/cards');
 const where = require('./lib/where');
 
 let win;
@@ -16,6 +15,7 @@ let quickWin = null;
 let currentSlide = null; // { contextId, n, auto } — the slide you're looking at, shared by both windows
 let follower = null;
 let screenReader = null;
+let startedHidden = false;
 const { LecturePauser } = require('./lib/pause');
 const lecturePauser = new LecturePauser();
 let store;
@@ -37,8 +37,9 @@ if (!process.env.MARGIN_TEST) {
 const SCOPE_PREFIX = 'scope:';
 const MAX_SCOPE_CHARS = 900000; // roughly 225k tokens — beyond this, ask the student to hide some lectures
 
-function createWindow() {
+function createWindow(hidden = false) {
   win = new BrowserWindow({
+    show: !hidden,
     width: 1200,
     height: 820,
     minWidth: 760,
@@ -71,14 +72,23 @@ app.whenReady().then(() => {
   store = new Store(app.getPath('userData'), EDITION === 'public' ? 'public' : 'personal');
   nativeTheme.themeSource = store.readSettings().theme;
   registerIpc();
-  createWindow();
+  // With a quick-ask shortcut set, Margin can open in the background (Settings); the Dock icon shows the window
+  const st = store.readSettings();
+  startedHidden = st.startHidden && st.hotkey !== 'off' && !process.env.MARGIN_TEST;
+  createWindow(startedHidden);
+  if (startedHidden) scheduleIdle();
   registerHotkey();
   startWatching();
   setTimeout(warmUp, 1500);
   setTimeout(checkForNewLectures, 4000);
   powerMonitor.on('suspend', () => ai.dropSpares());
   powerMonitor.on('lock-screen', () => ai.dropSpares());
-  app.on('activate', () => { if (!win || win.isDestroyed()) createWindow(); else win.show(); });
+  // macOS also sends 'activate' right at launch: ignore that one when opening in the background
+  const launchedAt = Date.now();
+  app.on('activate', () => {
+    if (startedHidden && Date.now() - launchedAt < 2500) return;
+    if (!win || win.isDestroyed()) createWindow(); else win.show();
+  });
 });
 
 app.on('will-quit', () => globalShortcut.unregisterAll());
@@ -610,9 +620,11 @@ function registerIpc() {
   });
 
   // AnkiPapers (personal edition only): cards go to the paper inside Anki through the add-on's bridge
+  // Not part of the public download at all
+  const cards = store.edition === 'public' ? null : require('./lib/cards');
   const bridgeDir = path.join(store.dataDir, 'ankipapers');
   const cardPaperFor = (contextId) => {
-    if (store.edition === 'public') return null;
+    if (!cards) return null;
     const ctx = findContext(contextId);
     if (!ctx || ctx.kind !== 'lecture') return null;
     const n = ctx.lectures[0].number;
@@ -638,7 +650,7 @@ function registerIpc() {
     if (requestId) running.set(requestId, controller);
     try {
       const system = await systemFor(ctx);
-      const out = await ai.cards({
+      const out = await cards.draftCards(ai.callClaude, {
         ...opts, system, signal: controller.signal,
         question: String(question || '').slice(0, 2000), answer: plainAnswer(answer).slice(0, 12000),
         sections, existing: cards.existingCards(text).text, images: cards.slideImages(note, ctx.lectures[0].number),

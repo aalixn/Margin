@@ -1,7 +1,6 @@
 // The floating quick-ask bar. Questions go into the same conversation as the main window.
 // Earlier answers of the lecture's chat are one flip away (‹ › or ← → in an empty box).
 import { StreamRenderer } from './render.js';
-import { openCardsPanel } from './cards-editor.js';
 
 const api = window.margin;
 const $ = (s) => document.querySelector(s);
@@ -148,9 +147,10 @@ $('#qnext').addEventListener('click', () => flipTo(idx + 1));
 $('#qhist').addEventListener('click', () => { idx = pages.length - 1; renderPage(); $('#qin').focus(); });
 
 // ---------- Card drafts for the answer on show (same editor as the main window) ----------
-function openCards() {
+async function openCards() {
   const p = page();
   if (!p?.a || !cardNote) return;
+  const { openCardsPanel } = await import('./cards-editor.js'); // not in the public download
   const host = $('#qcards-host');
   host.innerHTML = '';
   host.classList.remove('hidden');
@@ -171,7 +171,7 @@ $('#qcards').addEventListener('click', openCards);
 document.documentElement.style.setProperty('--qmax', Math.round(screen.availHeight * 0.85) + 'px');
 new ResizeObserver(fit).observe($('#qcards-host'));
 
-// ---------- Lecture paused while the bar is open ----------
+// ---------- "Media paused" while the bar is open ----------
 api.onQuickPaused(({ apps }) => {
   const chip = $('#qpause');
   chip.classList.toggle('hidden', !apps?.length);

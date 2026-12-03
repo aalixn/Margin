@@ -1,6 +1,5 @@
 import { StreamRenderer, toPlain, toHtml } from './render.js';
 import { SlideDeck } from './slides.js';
-import { openCardsPanel as openCards } from './cards-editor.js';
 
 const api = window.margin;
 const $ = (s) => document.querySelector(s);
@@ -708,7 +707,9 @@ function addTurnActions(turn, text, question, model, index, tokens) {
 }
 
 // AnkiPapers cards from an answer (personal edition) — see cards-editor.js
-function openCardsPanel(turn, question, answer, extra = {}) {
+// Loaded only when used: the public download doesn't include the card editor
+async function openCardsPanel(turn, question, answer, extra = {}) {
+  const { openCardsPanel: openCards } = await import('./cards-editor.js');
   openCards(turn, {
     api, contextId: state.ctxId, question, answer, noteName: state.cardNote?.name, cleanErr,
     onAdded: (n) => { if (state.cardNote) state.cardNote.count = (state.cardNote.count || 0) + n; extra.onAdded?.(n); },
@@ -2123,6 +2124,7 @@ function applySettings() {
   $('#set-colours').checked = s.colours;
   $('#set-autodeep').checked = s.autoDeep;
   $('#set-pause').checked = s.pauseLecture !== false;
+  $('#set-hidden').checked = !!s.startHidden;
   $('#set-hotkey').textContent = prettyKey(s.hotkey);
   $('#set-hotkey-off').classList.toggle('hidden', s.hotkey === 'off');
   document.querySelectorAll('#set-style button').forEach((b) => b.classList.toggle('on', b.dataset.value === s.answerStyle));
@@ -2212,6 +2214,7 @@ $('#set-model').addEventListener('change', (e) => saveAndApply({ model: e.target
 $('#set-colours').addEventListener('change', (e) => saveAndApply({ colours: e.target.checked }));
 $('#set-autodeep').addEventListener('change', (e) => saveAndApply({ autoDeep: e.target.checked }));
 $('#set-pause').addEventListener('change', (e) => saveAndApply({ pauseLecture: e.target.checked }));
+$('#set-hidden').addEventListener('change', (e) => saveAndApply({ startHidden: e.target.checked }));
 $('#set-style').addEventListener('click', (e) => { if (e.target.dataset.value) saveAndApply({ answerStyle: e.target.dataset.value }); });
 $('#set-tracking').addEventListener('click', async (e) => {
   if (!e.target.dataset.value) return;

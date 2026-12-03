@@ -146,7 +146,7 @@ export function openCardsPanel(turn, { api, contextId, question, answer, noteNam
     const lines = [line];
     const why = serialize(c.why).trim();
     if (why) lines.push(`    && ${why}`);
-    if (c.image) lines.push(`    ![](slides/${c.image})`);
+    if (c.image && images[c.image]) lines.push(`    ![card-only](slides/${c.image})`);
     return lines.join('\n');
   }
 
@@ -268,6 +268,8 @@ export function openCardsPanel(turn, { api, contextId, question, answer, noteNam
     const pic = el('div', 'cp-pic');
     const renderPic = () => {
       pic.innerHTML = '';
+      // A picture that isn't shown (no preview) can't be removed with ×, so never send it
+      if (c.image && !images[c.image]) c.image = '';
       if (c.image && images[c.image]) {
         const box = el('div', 'cp-img');
         const img = el('img'); img.src = images[c.image]; img.alt = c.image;
